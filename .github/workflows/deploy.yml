@@ -19,6 +19,15 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Verificar variables del repositorio
+        env:
+          GOOGLE_CLIENT_ID: ${{ vars.GOOGLE_CLIENT_ID }}
+          SPREADSHEET_ID: ${{ vars.SPREADSHEET_ID }}
+        run: |
+          if [ -z "$GOOGLE_CLIENT_ID" ] || [ -z "$SPREADSHEET_ID" ]; then
+            echo "::error::Faltan las variables GOOGLE_CLIENT_ID y/o SPREADSHEET_ID (Settings → Secrets and variables → Actions → Variables). Sin ellas el sitio no puede conectarse a la hoja."
+            exit 1
+          fi
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -30,7 +39,6 @@ jobs:
         env:
           BASE_PATH: /${{ github.event.repository.name }}/
           # Variables del repositorio (Settings → Secrets and variables → Actions → Variables).
-          # Si están vacías, se publica el MODO DEMO.
           VITE_GOOGLE_CLIENT_ID: ${{ vars.GOOGLE_CLIENT_ID }}
           VITE_SPREADSHEET_ID: ${{ vars.SPREADSHEET_ID }}
       - uses: actions/upload-pages-artifact@v3

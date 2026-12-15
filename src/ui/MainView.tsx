@@ -4,8 +4,18 @@ import type { Client, ClientValues, Filters, Service, ServiceKey, SortState } fr
 import type { LoadResult } from '../data/repo'
 import { titleFields as getTitleFields } from '../data/schema'
 import { applySearchAndFilters, buildSearchIndex, isFilterActive, sortClients } from '../search/filter'
+import {
+  DEFAULT_SERVICE_FILTER,
+  LAST_SERVICE_SORT_KEY,
+  activeServiceFilterParts,
+  applyServiceFilter,
+  lastServiceDates,
+  matchesStatus,
+  sortByLastService,
+  type ServiceFilter,
+} from '../search/serviceFilter'
 import { config } from '../config'
-import { displayName } from '../format'
+import { displayName, pluralize } from '../format'
 import { brandImg, SPLIT_QUERY, useDebounced, useMediaQuery } from './hooks'
 import { TopBar } from './components/TopBar'
 import { SearchBar } from './components/SearchBar'
@@ -16,6 +26,7 @@ import { ClientDetail } from './components/ClientDetail'
 import { RecordForm } from './components/RecordForm'
 import { ClientServices } from './components/ClientServices'
 import { ConfirmDialog } from './components/ConfirmDialog'
+import { UsersDialog } from './components/UsersDialog'
 
 export interface MainViewProps {
   data: LoadResult
@@ -32,6 +43,9 @@ export interface MainViewProps {
   onCreateService: (type: ServiceKey, clientId: string, v: ClientValues) => Promise<Service | null>
   onUpdateService: (type: ServiceKey, id: string, v: ClientValues) => Promise<Service | null>
   onRemoveService: (type: ServiceKey, id: string) => Promise<boolean>
+  onAddUser: (email: string, role: 'admin' | 'lector') => Promise<boolean>
+  onSetUserRole: (email: string, role: 'admin' | 'lector') => Promise<boolean>
+  onRemoveUser: (email: string) => Promise<boolean>
   onRefresh: () => void
   onSync?: () => void
   onSignOut?: () => void
@@ -61,26 +75,42 @@ export function MainView(p: MainViewProps) {
   const [form, setForm] = useState<{ client: Client | null } | null>(null)
   const [toDeactivate, setToDeactivate] = useState<Client | null>(null)
   const [deactivating, setDeactivating] = useState(false)
-  const [showInactive, setShowInactive] = useState(false)
+  const [serviceFilter, setServiceFilter] = useState<ServiceFilter>(DEFAULT_SERVICE_FILTER)
+  const [usersOpen, setUsersOpen] = useState(false)
 
-  // Las inactivas no se borran: solo se ocultan de la lista, salvo que se pida verlas.
-  const inactiveCount = useMemo(() => clients.filter((c) => !c.active).length, [clients])
-  const pool = useMemo(() => (showInactive ? clients : clients.filter((c) => c.active)), [clients, showInactive])
+  // Las inactivas no se borran: por defecto solo se ocultan de la lista, y el filtro "Estado" permite verlas.
+  const statusCounts = useMemo(() => {
+    const active = clients.filter((c) => c.active).length
+    return { active, inactive: clients.length - active, all: clients.length }
+  }, [clients])
+  const pool = useMemo(() => clients.filter((c) => matchesStatus(c, serviceFilter.status)), [clients, serviceFilter.status])
+  // Fecha del último servicio de cada clienta (si hay tipos elegidos, solo entre esos tipos).
+  const lastDates = useMemo(() => lastServiceDates(services, serviceFilter.types), [services, serviceFilter.types])
+  const sortingByLast = sort.key === LAST_SERVICE_SORT_KEY
+  const showLast = sortingByLast || serviceFilter.from !== '' || serviceFilter.to !== ''
+
+  function clearAllFilters() {
+    setFilters({})
+    setServiceFilter(DEFAULT_SERVICE_FILTER)
+  }
 
   // Si el esquema cambia y el campo de orden ya no existe, volver al de por defecto.
   useEffect(() => {
-    if (!fields.some((f) => f.key === sort.key)) setSort({ key: defaultSortKey, dir: 'asc' })
+    if (sort.key !== LAST_SERVICE_SORT_KEY && !fields.some((f) => f.key === sort.key)) setSort({ key: defaultSortKey, dir: 'asc' })
   }, [fields, sort.key, defaultSortKey])
 
   const index = useMemo(() => buildSearchIndex(pool, fields), [pool, fields])
   const visible = useMemo(() => {
-    const found = applySearchAndFilters(pool, fields, query, filters, index)
-    return sortClients(found, sort, title.map((f) => f.key).reverse())
-  }, [pool, fields, query, filters, index, sort, title])
+    const found = applyServiceFilter(applySearchAndFilters(pool, fields, query, filters, index), services, serviceFilter)
+    const tiebreak = title.map((f) => f.key).reverse()
+    if (sort.key !== LAST_SERVICE_SORT_KEY) return sortClients(found, sort, tiebreak)
+    // Por último servicio; a igual fecha (y las que no tienen), por nombre.
+    return sortByLastService(sortClients(found, { key: defaultSortKey, dir: 'asc' }, tiebreak), lastDates, sort.dir)
+  }, [pool, fields, query, filters, index, sort, title, services, serviceFilter, lastDates, defaultSortKey])
 
   const sortField = fields.find((f) => f.key === sort.key)
   const groupKey = sortField && sortField.type === 'texto' && sort.dir === 'asc' ? sort.key : null
-  const activeCount = fields.filter((f) => isFilterActive(filters[f.key])).length
+  const activeCount = fields.filter((f) => isFilterActive(filters[f.key])).length + activeServiceFilterParts(serviceFilter).length
   const selected = clients.find((c) => c.id === selectedId) ?? null
 
   // En vista dividida, mostrar la primera ficha si no hay ninguna elegida.
@@ -100,7 +130,7 @@ export function MainView(p: MainViewProps) {
       // Si la ficha nueva quedaría oculta por la búsqueda o filtros, limpiarlos.
       if (!form?.client) {
         setRawQuery('')
-        setFilters({})
+        clearAllFilters()
       }
     }
     return !!saved
@@ -115,7 +145,9 @@ export function MainView(p: MainViewProps) {
   }
 
   async function reactivate(c: Client) {
-    if (await p.ensureWrite()) await p.onSetActive(c.id, true)
+    if (!(await p.ensureWrite())) return
+    // Con el filtro "Inactivas" la ficha saldría de la lista mientras sigue abierta: se pasa a "Todas" para que no desaparezca.
+    if ((await p.onSetActive(c.id, true)) && serviceFilter.status === 'inactive') setServiceFilter((f) => ({ ...f, status: 'all' }))
   }
 
   const detail = selected ? (
@@ -158,9 +190,10 @@ export function MainView(p: MainViewProps) {
         role={role}
         email={p.email}
         refreshing={p.refreshing}
-        sheetUrl={p.sheetUrl}
+        sheetUrl={p.data.canOpenSheet ? p.sheetUrl : undefined}
         onRefresh={p.onRefresh}
         onSync={p.onSync}
+        onUsers={isAdmin ? () => setUsersOpen(true) : undefined}
         onSignOut={p.onSignOut}
       />
       {p.banner}
@@ -175,24 +208,30 @@ export function MainView(p: MainViewProps) {
               onOpenFilters={() => setFiltersOpen(true)}
               placeholder={`Buscar ${B.entityPlural}…`}
             />
-            <ActiveFilters fields={fields} filters={filters} onChange={setFilters} />
+            <ActiveFilters
+              fields={fields}
+              filters={filters}
+              serviceFilter={serviceFilter}
+              onChange={setFilters}
+              onServiceFilterChange={setServiceFilter}
+              onClear={clearAllFilters}
+            />
             <div className="list-tools">
               <span className="list-tools__count">
-                {visible.length === pool.length ? `${pool.length} ${B.entityPlural}` : `${visible.length} de ${pool.length}`}
-                {inactiveCount > 0 && (
-                  <button className="link-btn" aria-pressed={showInactive} onClick={() => setShowInactive((v) => !v)}>
-                    {showInactive ? 'Ocultar inactivas' : `Ver inactivas (${inactiveCount})`}
-                  </button>
-                )}
+                {visible.length === pool.length ? pluralize(pool.length, B.entitySingular, B.entityPlural) : `${visible.length} de ${pool.length}`}
               </span>
               <label className="sort">
                 <span>Ordenar por</span>
-                <select value={sort.key} onChange={(e) => setSort({ key: e.target.value, dir: 'asc' })}>
+                <select
+                  value={sort.key}
+                  onChange={(e) => setSort({ key: e.target.value, dir: e.target.value === LAST_SERVICE_SORT_KEY ? 'desc' : 'asc' })}
+                >
                   {sortable.map((f) => (
                     <option key={f.key} value={f.key}>
                       {f.label}
                     </option>
                   ))}
+                  <option value={LAST_SERVICE_SORT_KEY}>Último servicio</option>
                 </select>
                 <button
                   className="icon-btn icon-btn--sm"
@@ -211,6 +250,8 @@ export function MainView(p: MainViewProps) {
               titleFields={title}
               extraFields={extra}
               groupKey={groupKey}
+              lastService={showLast ? lastDates : null}
+              lastServiceScoped={serviceFilter.types.length > 0}
               selectedId={selectedId}
               onSelect={setSelectedId}
             />
@@ -222,7 +263,7 @@ export function MainView(p: MainViewProps) {
                 className="btn btn--soft"
                 onClick={() => {
                   setRawQuery('')
-                  setFilters({})
+                  clearAllFilters()
                 }}
               >
                 Limpiar búsqueda y filtros
@@ -231,9 +272,9 @@ export function MainView(p: MainViewProps) {
           ) : clients.length ? (
             <div className="empty">
               <img src={brandImg('ojo')} alt="" width={88} height={88} className="empty__img" />
-              <p>No hay {B.entityPlural} activas.</p>
-              <button className="btn btn--soft" onClick={() => setShowInactive(true)}>
-                Ver inactivas ({inactiveCount})
+              <p>No hay {B.entityPlural} {serviceFilter.status === 'inactive' ? 'inactivas' : 'activas'}.</p>
+              <button className="btn btn--soft" onClick={() => setServiceFilter((f) => ({ ...f, status: 'all' }))}>
+                Ver todas ({statusCounts.all})
               </button>
             </div>
           ) : (
@@ -270,9 +311,14 @@ export function MainView(p: MainViewProps) {
           fields={fields}
           clients={pool}
           filters={filters}
+          serviceFilter={serviceFilter}
+          statusCounts={statusCounts}
           resultCount={visible.length}
+          entitySingular={B.entitySingular}
           entityPlural={B.entityPlural}
           onChange={setFilters}
+          onServiceFilterChange={setServiceFilter}
+          onClear={clearAllFilters}
           onClose={() => setFiltersOpen(false)}
         />
       )}
@@ -289,6 +335,18 @@ export function MainView(p: MainViewProps) {
         />
       )}
 
+      {usersOpen && (
+        <UsersDialog
+          users={p.data.users}
+          currentEmail={p.email}
+          ensureWrite={p.ensureWrite}
+          onAdd={p.onAddUser}
+          onSetRole={p.onSetUserRole}
+          onRemove={p.onRemoveUser}
+          onClose={() => setUsersOpen(false)}
+        />
+      )}
+
       {toDeactivate && (
         <ConfirmDialog
           title={`¿Desactivar a ${displayName(toDeactivate, title)}?`}
@@ -297,8 +355,8 @@ export function MainView(p: MainViewProps) {
           onConfirm={confirmDeactivate}
           onCancel={() => setToDeactivate(null)}
         >
-          La ficha no se borra: deja de aparecer en la lista y conserva todos sus servicios. Se puede volver a verla con
-          «Ver inactivas» y reactivarla cuando haga falta.
+          La ficha no se borra: deja de aparecer en la lista y conserva todos sus servicios. Se puede volver a verla con el
+          filtro «Estado» y reactivarla cuando haga falta.
         </ConfirmDialog>
       )}
     </div>

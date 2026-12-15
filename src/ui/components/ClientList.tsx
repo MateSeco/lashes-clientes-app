@@ -11,6 +11,10 @@ interface Props {
   /** Campos `en_lista` que no forman parte del nombre. */
   extraFields: FieldDef[]
   groupKey: string | null
+  /** Si viene, se muestra en cada fila la fecha del último servicio (ordenando o filtrando por ella). */
+  lastService?: Map<string, string> | null
+  /** La fecha es el último servicio entre los tipos elegidos en el filtro, no el último de todos. */
+  lastServiceScoped?: boolean
   selectedId: string | null
   onSelect: (id: string) => void
 }
@@ -24,7 +28,7 @@ function lineValue(f: FieldDef, c: Client): string {
   return valueToText(v)
 }
 
-export function ClientList({ clients, titleFields, extraFields, groupKey, selectedId, onSelect }: Props) {
+export function ClientList({ clients, titleFields, extraFields, groupKey, lastService, lastServiceScoped, selectedId, onSelect }: Props) {
   const listRef = useRef<HTMLDivElement>(null)
   const textFields = extraFields.filter((f) => !CHIP_TYPES.has(f.type))
   const chipFields = extraFields.filter((f) => CHIP_TYPES.has(f.type))
@@ -45,7 +49,15 @@ export function ClientList({ clients, titleFields, extraFields, groupKey, select
           <ul>
             {g.items.map((c) => {
               const name = displayName(c, titleFields)
-              const sub = textFields.map((f) => lineValue(f, c)).filter(Boolean).join(' · ')
+              const lastDate = lastService?.get(c.id)
+              const last = !lastService
+                ? ''
+                : lastDate
+                  ? `${lastServiceScoped ? 'Último de los elegidos' : 'Último servicio'}: ${formatDate(lastDate)}`
+                  : lastServiceScoped
+                    ? 'Sin servicios de esos tipos'
+                    : 'Sin servicios'
+              const sub = [...textFields.map((f) => lineValue(f, c)), last].filter(Boolean).join(' · ')
               return (
                 <li key={c.id}>
                   <button

@@ -1,5 +1,5 @@
 import type { Client, ClientValues, FieldDef, Service, ServiceKey } from '../types'
-import { columnLetter } from '../text'
+import { columnLetter, normalize } from '../text'
 import { config } from '../config'
 import { AppError } from './errors'
 import {
@@ -20,7 +20,7 @@ import {
   nextServiceId,
   serviceSchemas,
 } from './entities'
-import { USERS_HEADERS, hasAnyAdmin, parseUsers, resolveRole } from './roles'
+import { USERS_HEADERS, hasAnyAdmin, isValidEmail, listUsers, parseDevelopers, parseUsers, resolveRole } from './roles'
 import {
   clientCellUpdates,
   clientToRow,
@@ -44,11 +44,21 @@ const CORE_TABS: string[] = [S.clients, S.fields, S.users]
 const SERVICE_TABS: string[] = SERVICE_LIST.map((t) => t.tab)
 const ALL_TABS: string[] = [...CORE_TABS, ...SERVICE_TABS]
 
+/** Fila de `_usuarios` con el correo y el rol en las columnas que indica el encabezado (que puede estar en cualquier orden). */
+function userRow(header: Row, email: string, role: string): Row {
+  const index = headerIndex(header)
+  const iEmail = index.get('email') ?? 0
+  const iRole = index.get('rol') ?? 1
+  const row: Row = Array.from({ length: Math.max(header.length, iEmail + 1, iRole + 1) }, () => '')
+  row[iEmail] = email
+  row[iRole] = role
+  return row
+}
+
 const NO_ID_MSG = 'Este registro todavía no tiene id. Sincronizá la hoja y probá de nuevo.'
 
 /** Fuente de datos real: la Google Sheet compartida por la admin. */
 export class SheetsRepo implements DataRepo {
-  readonly kind = 'sheets' as const
   private api: SheetsClient
   private fields: FieldDef[] = DEFAULT_SCHEMA
   private schemas: Record<ServiceKey, FieldDef[]> = serviceSchemas(undefined)
@@ -80,6 +90,7 @@ export class SheetsRepo implements DataRepo {
     this.schemas = schemas
     const users = parseUsers(byTitle.get(S.users))
     const role = resolveRole(this.getEmail(), users)
+    const canOpenSheet = parseDevelopers(byTitle.get(S.users)).has(normalize(this.getEmail()))
 
     let rowsWithoutId = 0
     const missingColumns: string[] = []
@@ -130,6 +141,8 @@ export class SheetsRepo implements DataRepo {
       serviceSchemas: schemas,
       services,
       role,
+      users: listUsers(byTitle.get(S.users)),
+      canOpenSheet,
       needsSetup: coreMissing || header.length === 0 || !hasAnyAdmin(users),
       pending: { missingSheets, missingColumns, rowsWithoutId },
     }
@@ -240,6 +253,60 @@ export class SheetsRepo implements DataRepo {
     ])
   }
 
+  // ---------- Usuarios (`_usuarios`) ----------
+
+  /**
+   * Lee `_usuarios` y devuelve las filas (índice 0-based dentro de lo leído) que corresponden a un correo.
+   * Rechaza cambios sobre la propia cuenta (para no quedarse sin admin) y sobre el desarrollador (se cambia en la hoja).
+   */
+  private async findUserRows(email: string, forChange: boolean) {
+    const target = normalize(email)
+    const me = normalize(this.getEmail())
+    const { header, rows } = await this.readTab(S.users, [...USERS_HEADERS])
+    const index = headerIndex(header)
+    const iEmail = index.get('email')!
+    const iRole = index.get('rol')!
+    const matches = rows.flatMap((r, i) => (i > 0 && normalize(r[iEmail]) === target ? [i] : []))
+    // Se mira la hoja tal como está ahora, no la pantalla: otra admin pudo cambiar la lista en el medio. Como quien actúa
+    // tiene que seguir siendo admin y no puede cambiarse a sí misma, nunca se queda la hoja sin admin.
+    const users = listUsers(rows)
+    const actor = users.find((u) => normalize(u.email) === me)
+    if (!actor || actor.role === 'lector') throw new AppError('conflict', 'Tu cuenta ya no figura como admin. Actualizá la app.')
+    if (forChange) {
+      if (!matches.length) throw new AppError('conflict', 'Esa cuenta ya no figura en la lista. Actualizá y probá de nuevo.')
+      if (target === me) throw new AppError('conflict', 'No podés cambiar ni quitar tu propio acceso.')
+      if (users.find((u) => normalize(u.email) === target)?.role === 'desarrollador')
+        throw new AppError('conflict', 'El rol de desarrollador solo se puede cambiar directamente en la hoja.')
+    }
+    return { header, iRole, matches }
+  }
+
+  async addUser(email: string, role: 'admin' | 'lector'): Promise<void> {
+    const clean = email.trim().toLowerCase()
+    if (!isValidEmail(clean)) throw new AppError('conflict', 'Ese correo no es válido.')
+    const { header, matches } = await this.findUserRows(clean, false)
+    if (matches.length) throw new AppError('conflict', 'Ese correo ya figura en la lista.')
+    await this.api.append(a1(S.users, 'A1'), [userRow(header, clean, role)])
+  }
+
+  async setUserRole(email: string, role: 'admin' | 'lector'): Promise<void> {
+    const { iRole, matches } = await this.findUserRows(email, true)
+    await this.api.batchUpdateValues(
+      matches.map((i) => ({ range: a1(S.users, `${columnLetter(iRole + 1)}${i + 1}`), values: [[role]] })),
+    )
+  }
+
+  async removeUser(email: string): Promise<void> {
+    const sheet = await this.sheetInfo(S.users)
+    const { matches } = await this.findUserRows(email, true)
+    // De abajo hacia arriba, para que borrar una fila no corra el índice de las que faltan.
+    await this.api.batchUpdate(
+      [...matches]
+        .sort((a, b) => b - a)
+        .map((i) => ({ deleteDimension: { range: { sheetId: sheet.sheetId, dimension: 'ROWS', startIndex: i, endIndex: i + 1 } } })),
+    )
+  }
+
   private async sheetInfo(title: string): Promise<SheetInfo> {
     const s = (await this.api.getSheets()).find((x) => x.title === title)
     if (!s) throw new AppError('needs_sync', `Falta la pestaña "${title}".`)
@@ -284,7 +351,7 @@ export class SheetsRepo implements DataRepo {
     if (!hasAnyAdmin(users)) {
       const email = this.getEmail()
       if (userRows.length === 0) await this.api.update(a1(S.users, 'A1'), [[...USERS_HEADERS], [email, 'admin']])
-      else await this.api.append(a1(S.users, 'A1'), [[email, 'admin']])
+      else await this.api.append(a1(S.users, 'A1'), [userRow(userRows[0], email, 'admin')])
     }
 
     // 4. Columnas e ids de Clientes y de cada pestaña de servicio.

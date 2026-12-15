@@ -1,9 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { config, isDemo } from './config'
-import type { Client, ClientValues, Role, Service, ServiceKey } from './types'
+import { config, isConfigured } from './config'
+import type { Client, ClientValues, Service, ServiceKey } from './types'
 import type { DataRepo, LoadResult } from './data/repo'
 import { hasPending } from './data/repo'
-import { DemoRepo } from './data/demoRepo'
 import { SheetsRepo } from './data/sheetsRepo'
 import { toAppError, type AppError } from './data/errors'
 import { getSession, getToken, hasWriteScope, initAuth, preloadGoogle, signIn, signOut, type Session } from './auth/google'
@@ -15,6 +14,7 @@ import { toast } from './ui/toast'
 
 type Phase =
   | { name: 'starting' }
+  | { name: 'unconfigured' }
   | { name: 'signed-out'; error?: string }
   | { name: 'loading' }
   | { name: 'no-access'; code: 'forbidden' | 'not_found' }
@@ -26,11 +26,8 @@ const STALE_MS = 5 * 60 * 1000
 const B = config.brand
 
 export function App() {
-  const repo = useMemo<DataRepo>(
-    () => (isDemo ? new DemoRepo() : new SheetsRepo(config.spreadsheetId, getToken, () => getSession()?.email ?? '')),
-    [],
-  )
-  const [phase, setPhase] = useState<Phase>({ name: 'starting' })
+  const repo = useMemo<DataRepo>(() => new SheetsRepo(config.spreadsheetId, getToken, () => getSession()?.email ?? ''), [])
+  const [phase, setPhase] = useState<Phase>(isConfigured ? { name: 'starting' } : { name: 'unconfigured' })
   const [data, setData] = useState<LoadResult | null>(null)
   const [session, setSession] = useState<Session | null>(null)
   const [refreshing, setRefreshing] = useState(false)
@@ -40,32 +37,48 @@ export function App() {
   const hasData = useRef(false)
   /** Evita dos sincronizaciones a la vez (por ejemplo, una recarga manual justo cuando la app vuelve a primer plano). */
   const syncing = useRef(false)
+  /** Drive no la deja escribir: se avisa una vez y no se reintenta la sincronización automática en cada recarga. */
+  const syncBlocked = useRef(false)
 
-  const email = isDemo ? 'demo@ejemplo.com' : (session?.email ?? '')
-  const canWriteNow = () => isDemo || hasWriteScope()
+  const email = session?.email ?? ''
+  const canWriteNow = () => hasWriteScope()
 
   // ---------- Carga ----------
   const load = useCallback(
-    async (silent = false) => {
+    async (silent = false): Promise<boolean> => {
       if (!silent && !hasData.current) setPhase({ name: 'loading' })
       setRefreshing(true)
       try {
         let result = await repo.load()
         // La admin con permiso de escritura sincroniza sola columnas nuevas o filas sin id.
-        if (!result.needsSetup && result.role === 'admin' && hasPending(result.pending) && canWriteNow() && !syncing.current) {
+        const autoSync =
+          !result.needsSetup && result.role === 'admin' && hasPending(result.pending) && canWriteNow() && !syncing.current && !syncBlocked.current
+        if (autoSync) {
           syncing.current = true
           try {
-            await repo.sync()
-            result = await repo.load()
+            let synced = false
+            try {
+              await repo.sync()
+              synced = true
+            } catch (e) {
+              // Si Drive no la deja escribir (por ejemplo, solo tiene permiso de Lector), puede seguir leyendo la hoja.
+              if (toAppError(e).code !== 'forbidden') throw e
+              syncBlocked.current = true
+              toast('Tu cuenta no puede modificar la hoja en Drive, así que no se sincronizaron los cambios pendientes.', 'error')
+            }
+            if (synced) {
+              result = await repo.load()
+              toast('La hoja se sincronizó.', 'success')
+            }
           } finally {
             syncing.current = false
           }
-          toast('La hoja se sincronizó.', 'success')
         }
         setData(result)
         hasData.current = true
         lastLoad.current = Date.now()
         setPhase(result.needsSetup ? { name: 'setup' } : { name: 'ready' })
+        return true
       } catch (e) {
         const err = toAppError(e)
         if (err.code === 'auth') {
@@ -78,6 +91,7 @@ export function App() {
         } else {
           setPhase({ name: 'error', message: err.message })
         }
+        return false
       } finally {
         setRefreshing(false)
       }
@@ -90,10 +104,7 @@ export function App() {
   useEffect(() => {
     if (started.current) return
     started.current = true
-    if (isDemo) {
-      load()
-      return
-    }
+    if (!isConfigured) return
     preloadGoogle().catch(() => {})
     initAuth()
       .then((s) => {
@@ -138,7 +149,6 @@ export function App() {
 
   /** Pide el permiso de edición de Google la primera vez que la admin quiere editar. */
   async function ensureWrite(): Promise<boolean> {
-    if (isDemo) return true
     if (hasWriteScope()) {
       try {
         getToken()
@@ -244,6 +254,25 @@ export function App() {
     }
   }
 
+  /** Ejecuta un cambio en `_usuarios` y vuelve a leer la hoja para mostrar el estado real. */
+  async function changeUsers(action: () => Promise<void>, done: string): Promise<boolean> {
+    try {
+      await action()
+      // Primero se vuelve a leer la hoja y recién después se avisa: así el diálogo ya tiene la lista al día y deja de
+      // estar ocupado justo cuando aparece el aviso (si no, el formulario se vaciaba mientras se escribía la cuenta siguiente).
+      if (await load(true)) toast(done, 'success')
+      else toast('Se guardó el cambio, pero no se pudo actualizar la lista. Tocá Actualizar.', 'error', 6000)
+      return true
+    } catch (e) {
+      actionError(e)
+      return false
+    }
+  }
+  const addUser = (email: string, role: 'admin' | 'lector') =>
+    changeUsers(() => repo.addUser(email, role), role === 'admin' ? 'Admin agregada.' : 'Lectora agregada a la lista.')
+  const setUserRole = (email: string, role: 'admin' | 'lector') => changeUsers(() => repo.setUserRole(email, role), 'Rol actualizado.')
+  const removeUser = (email: string) => changeUsers(() => repo.removeUser(email), 'Cuenta quitada de la lista.')
+
   async function sync() {
     if (syncing.current || !(await ensureWrite())) return
     syncing.current = true
@@ -262,29 +291,7 @@ export function App() {
 
   // ---------- Banners ----------
   let banner: React.ReactNode = null
-  if (isDemo && repo instanceof DemoRepo) {
-    const setRole = (r: Role) => {
-      repo.role = r
-      load(true)
-    }
-    banner = (
-      <div className="banner banner--demo">
-        <span>
-          <b>Modo demo</b> · datos de prueba; los cambios no se guardan.
-        </span>
-        <span className="banner__group">
-          Ver como:
-          <span className="segmented segmented--sm">
-            {(['admin', 'lector'] as const).map((r) => (
-              <button key={r} className={`segmented__btn ${data?.role === r ? 'is-on' : ''}`} onClick={() => setRole(r)}>
-                {r === 'admin' ? 'Admin' : 'Lector'}
-              </button>
-            ))}
-          </span>
-        </span>
-      </div>
-    )
-  } else if (data?.role === 'admin' && !hasWriteScope(session)) {
+  if (data?.role === 'admin' && !hasWriteScope(session)) {
     banner = (
       <div className="banner">
         <span>
@@ -304,6 +311,20 @@ export function App() {
     case 'starting':
     case 'loading':
       screen = <LoadingScreen text={phase.name === 'loading' ? `Cargando ${B.entityPlural}…` : 'Abriendo…'} />
+      break
+    case 'unconfigured':
+      screen = (
+        <MessageScreen title="Falta configurar la app">
+          {import.meta.env.DEV ? (
+            <p>
+              Para correr la app en tu computadora, copiá <i>.env.example</i> a <i>.env.local</i> y completá <i>VITE_GOOGLE_CLIENT_ID</i> y{' '}
+              <i>VITE_SPREADSHEET_ID</i>.
+            </p>
+          ) : (
+            <p>La app todavía no está conectada a la hoja de datos. Avisale a quien la administra.</p>
+          )}
+        </MessageScreen>
+      )
       break
     case 'signed-out':
       screen = <LoginScreen error={phase.error} onSignIn={() => doSignIn()} />
@@ -342,11 +363,9 @@ export function App() {
             <button className="btn btn--primary" onClick={sync} disabled={busy}>
               {busy ? 'Configurando…' : 'Configurar hoja'}
             </button>
-            {!isDemo && (
-              <button className="btn btn--outline-dark" onClick={doSignOut}>
-                Cerrar sesión
-              </button>
-            )}
+            <button className="btn btn--outline-dark" onClick={doSignOut}>
+              Cerrar sesión
+            </button>
           </div>
         </MessageScreen>
       )
@@ -378,9 +397,12 @@ export function App() {
           onCreateService={createService}
           onUpdateService={updateService}
           onRemoveService={removeService}
+          onAddUser={addUser}
+          onSetUserRole={setUserRole}
+          onRemoveUser={removeUser}
           onRefresh={() => load(true)}
           onSync={sync}
-          onSignOut={isDemo ? undefined : doSignOut}
+          onSignOut={doSignOut}
         />
       )
       break

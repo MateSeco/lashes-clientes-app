@@ -67,6 +67,14 @@ export interface Service extends ValuesRecord {
 
 export type Role = 'admin' | 'lector'
 
+/** Rol que figura en `_usuarios`. El `desarrollador` es un admin que además puede abrir la hoja; solo se asigna en la hoja. */
+export type UserRole = Role | 'desarrollador'
+
+export interface UserEntry {
+  email: string
+  role: UserRole
+}
+
 /** Estado de un filtro según el tipo de campo. */
 export type FilterValue =
   | { kind: 'contains'; text: string }

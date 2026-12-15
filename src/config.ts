@@ -1,7 +1,7 @@
 const env = import.meta.env
 
 export const config = {
-  /** ID de cliente OAuth de Google. Vacío = modo demo con datos de prueba. */
+  /** ID de cliente OAuth de Google. */
   googleClientId: (env.VITE_GOOGLE_CLIENT_ID ?? '').trim(),
   /** ID de la Google Sheet (lo que va entre /d/ y /edit en la URL). */
   spreadsheetId: (env.VITE_SPREADSHEET_ID ?? '').trim(),
@@ -23,4 +23,5 @@ export const config = {
   },
 } as const
 
-export const isDemo = !config.googleClientId || !config.spreadsheetId
+/** Sin las dos credenciales la app no puede conectarse a la hoja. */
+export const isConfigured = Boolean(config.googleClientId && config.spreadsheetId)

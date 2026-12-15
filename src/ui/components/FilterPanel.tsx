@@ -1,21 +1,49 @@
 import { X } from 'lucide-react'
 import type { Client, FieldDef, FilterValue, Filters } from '../../types'
 import { emptyFilterFor, optionsFor } from '../../search/filter'
+import type { ServiceFilter, StatusFilter } from '../../search/serviceFilter'
+import { SERVICE_LIST } from '../../data/entities'
+import { pluralize } from '../../format'
 
 interface Props {
   fields: FieldDef[]
   clients: Client[]
   filters: Filters
+  serviceFilter: ServiceFilter
+  /** Cuántas fichas hay con cada estado, para mostrarlo en los botones. */
+  statusCounts: Record<StatusFilter, number>
   resultCount: number
+  entitySingular: string
   entityPlural: string
   onChange: (f: Filters) => void
+  onServiceFilterChange: (f: ServiceFilter) => void
+  onClear: () => void
   onClose: () => void
 }
 
-/** Panel lateral con un control de filtro por cada campo `filtrable`, según su tipo. */
-export function FilterPanel({ fields, clients, filters, resultCount, entityPlural, onChange, onClose }: Props) {
+const STATUS_LABELS: Record<StatusFilter, string> = { active: 'Activas', inactive: 'Inactivas', all: 'Todas' }
+
+/**
+ * Panel lateral de filtros. Arriba van los que no salen de `_campos` porque dependen de los servicios y del estado de la
+ * ficha (estado, servicios realizados, último servicio); después, un control por cada campo `filtrable`, según su tipo.
+ */
+export function FilterPanel({
+  fields,
+  clients,
+  filters,
+  serviceFilter: sf,
+  statusCounts,
+  resultCount,
+  entitySingular,
+  entityPlural,
+  onChange,
+  onServiceFilterChange,
+  onClear,
+  onClose,
+}: Props) {
   const filterable = fields.filter((f) => f.filterable)
   const set = (key: string, fv: FilterValue) => onChange({ ...filters, [key]: fv })
+  const setSf = (patch: Partial<ServiceFilter>) => onServiceFilterChange({ ...sf, ...patch })
 
   return (
     <div className="overlay" onClick={onClose}>
@@ -28,10 +56,66 @@ export function FilterPanel({ fields, clients, filters, resultCount, entityPlura
         </header>
 
         <div className="drawer__body">
+          <section className="filter">
+            <h3 className="filter__label">Estado</h3>
+            <div className="segmented">
+              {(['active', 'inactive', 'all'] as const).map((s) => (
+                <button
+                  key={s}
+                  aria-pressed={sf.status === s}
+                  className={`segmented__btn ${sf.status === s ? 'is-on' : ''}`}
+                  onClick={() => setSf({ status: s })}
+                >
+                  {STATUS_LABELS[s]} ({statusCounts[s]})
+                </button>
+              ))}
+            </div>
+          </section>
+
+          <section className="filter">
+            <h3 className="filter__label">Servicios realizados</h3>
+            <div className="chips">
+              {SERVICE_LIST.map((t) => {
+                const on = sf.types.includes(t.key)
+                return (
+                  <button
+                    key={t.key}
+                    aria-pressed={on}
+                    className={`chip ${on ? 'is-on' : ''}`}
+                    onClick={() => setSf({ types: on ? sf.types.filter((k) => k !== t.key) : [...sf.types, t.key] })}
+                  >
+                    {t.label}
+                  </button>
+                )
+              })}
+            </div>
+            <p className="muted">Aparecen las {entityPlural} que se hicieron alguno de los servicios elegidos.</p>
+          </section>
+
+          <section className="filter">
+            <h3 className="filter__label">Último servicio</h3>
+            <div className="range">
+              <label>
+                <span>Desde</span>
+                <input className="input" type="date" value={sf.from} onChange={(e) => setSf({ from: e.target.value })} />
+              </label>
+              <label>
+                <span>Hasta</span>
+                <input className="input" type="date" value={sf.to} onChange={(e) => setSf({ to: e.target.value })} />
+              </label>
+            </div>
+            <p className="muted">
+              {sf.types.length
+                ? 'Se mira la fecha del último servicio entre los tipos elegidos.'
+                : 'Se mira la fecha del servicio más reciente, de cualquier tipo.'}{' '}
+              Las {entityPlural} sin servicios no aparecen cuando se usa este filtro.
+            </p>
+          </section>
+
           {filterable.length === 0 && (
             <p className="muted">
-              Todavía no hay campos filtrables. En la pestaña <b>_campos</b> de la hoja, poné <b>sí</b> en la columna{' '}
-              <b>filtrable</b> de los campos que quieras usar como filtro.
+              Los campos de la ficha también pueden usarse como filtro: quien administra la app los activa en la pestaña{' '}
+              <b>_campos</b> de la hoja (columna <b>filtrable</b>).
             </p>
           )}
           {filterable.map((f) => {
@@ -110,11 +194,11 @@ export function FilterPanel({ fields, clients, filters, resultCount, entityPlura
         </div>
 
         <footer className="drawer__foot">
-          <button className="btn btn--ghost" onClick={() => onChange({})}>
+          <button className="btn btn--ghost" onClick={onClear}>
             Limpiar
           </button>
           <button className="btn btn--primary" onClick={onClose}>
-            Ver {resultCount} {entityPlural}
+            Ver {pluralize(resultCount, entitySingular, entityPlural)}
           </button>
         </footer>
       </aside>

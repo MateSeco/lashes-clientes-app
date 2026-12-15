@@ -1,4 +1,4 @@
-import type { Client, ClientValues, FieldDef, Role, Service, ServiceKey } from '../types'
+import type { Client, ClientValues, FieldDef, Role, Service, ServiceKey, UserEntry } from '../types'
 
 export interface PendingSync {
   missingSheets: string[]
@@ -14,14 +14,17 @@ export interface LoadResult {
   serviceSchemas: Record<ServiceKey, FieldDef[]>
   services: Service[]
   role: Role
+  /** Cuentas que figuran en `_usuarios`. */
+  users: UserEntry[]
+  /** Solo el desarrollador ve el enlace para abrir la hoja en Google Sheets (rol `desarrollador` en `_usuarios`). */
+  canOpenSheet: boolean
   /** Faltan las pestañas principales o sus encabezados, o todavía nadie figura como admin. */
   needsSetup: boolean
   pending: PendingSync
 }
 
-/** Fuente de datos: Google Sheets o datos de prueba (modo demo). */
+/** Fuente de datos (hoy, Google Sheets). */
 export interface DataRepo {
-  readonly kind: 'sheets' | 'demo'
   load(): Promise<LoadResult>
 
   create(values: ClientValues): Promise<Client>
@@ -32,6 +35,14 @@ export interface DataRepo {
   createService(type: ServiceKey, clientId: string, values: ClientValues): Promise<Service>
   updateService(type: ServiceKey, id: string, values: ClientValues): Promise<Service>
   removeService(type: ServiceKey, id: string): Promise<void>
+
+  /**
+   * Administra la pestaña `_usuarios`, que decide qué botones ve cada cuenta. No cambia quién puede abrir la hoja: eso lo
+   * decide Google Drive (Compartir).
+   */
+  addUser(email: string, role: 'admin' | 'lector'): Promise<void>
+  setUserRole(email: string, role: 'admin' | 'lector'): Promise<void>
+  removeUser(email: string): Promise<void>
 
   /** Crea pestañas/columnas faltantes, asigna ids y registra a quien la ejecuta como admin si no hay ninguno. */
   sync(): Promise<void>

@@ -12,7 +12,7 @@ import {
   serviceCellUpdates,
   serviceToRow,
 } from './rows'
-import { parseUsers, resolveRole } from './roles'
+import { hasAnyAdmin, isValidEmail, listUsers, parseDevelopers, parseUsers, resolveRole } from './roles'
 
 const fields = [
   field('nombre', 'Nombre', 'texto'),
@@ -136,6 +136,70 @@ describe('roles', () => {
     expect(resolveRole('ine@gmail.com', users)).toBe('admin')
     expect(resolveRole('ayudante@gmail.com', users)).toBe('lector')
     expect(resolveRole('otra@gmail.com', users)).toBe('lector')
+  })
+
+  it('el desarrollador también es admin, pero solo él puede abrir la hoja', () => {
+    const rows = [
+      ['email', 'rol'],
+      ['Ine@gmail.com', 'admin'],
+      ['dev@gmail.com ', 'Desarrollador'],
+      ['ayudante@gmail.com', 'lector'],
+    ]
+    const users = parseUsers(rows)
+    expect(resolveRole('dev@gmail.com', users)).toBe('admin')
+    expect(resolveRole('ine@gmail.com', users)).toBe('admin')
+    expect(parseDevelopers(rows)).toEqual(new Set(['dev@gmail.com']))
+  })
+
+  it('tolera errores de tipeo en el rol y, con filas repetidas, gana la última', () => {
+    const rows = [
+      ['email', 'rol'],
+      ['a@gmail.com', 'desarolador'],
+      ['b@gmail.com', 'Administradora'],
+      ['c@gmail.com', 'desarrollador'],
+      ['c@gmail.com', 'lector'],
+    ]
+    const users = parseUsers(rows)
+    expect(users.get('a@gmail.com')).toBe('admin')
+    expect(users.get('b@gmail.com')).toBe('admin')
+    expect(users.get('c@gmail.com')).toBe('lector')
+    expect(parseDevelopers(rows)).toEqual(new Set(['a@gmail.com']))
+  })
+
+  it('lista las cuentas con su rol, en el orden de la hoja y con la última fila como válida', () => {
+    const rows = [
+      ['email', 'rol'],
+      ['Ine@gmail.com', 'admin'],
+      ['dev@gmail.com', 'Desarrollador'],
+      ['ayudante@gmail.com', 'lector'],
+      ['ine@gmail.com ', 'lector'],
+      ['', 'admin'],
+    ]
+    expect(listUsers(rows)).toEqual([
+      { email: 'ine@gmail.com', role: 'lector' },
+      { email: 'dev@gmail.com', role: 'desarrollador' },
+      { email: 'ayudante@gmail.com', role: 'lector' },
+    ])
+    expect(listUsers(undefined)).toEqual([])
+  })
+
+  it('valida el formato del correo', () => {
+    expect(isValidEmail(' ine@gmail.com ')).toBe(true)
+    for (const bad of ['', 'ine', 'ine@', '@gmail.com', 'ine@gmail', 'in e@gmail.com']) expect(isValidEmail(bad)).toBe(false)
+  })
+
+  it('acepta errores de tipeo chicos pero no cualquier texto que empiece parecido', () => {
+    const role = (rol: string) => parseUsers([['email', 'rol'], ['a@gmail.com', rol]]).get('a@gmail.com')
+    for (const ok of ['desrrollador', 'adminn', 'admn', 'Administradora', 'DEV', 'developer']) expect(role(ok), ok).toBe('admin')
+    // ante la duda no se da acceso de edición
+    for (const bad of ['admin - baja', 'dev (viejo)', 'desactivado', 'dve', 'lector', '']) expect(role(bad), bad).toBe('lector')
+    expect(parseDevelopers([['email', 'rol'], ['a@gmail.com', 'desrrollador'], ['b@gmail.com', 'admin']])).toEqual(new Set(['a@gmail.com']))
+  })
+
+  it('sin ningún desarrollador nadie ve el enlace, y con solo un desarrollador ya hay admin', () => {
+    expect(parseDevelopers([['email', 'rol'], ['ine@gmail.com', 'admin']]).size).toBe(0)
+    expect(parseDevelopers(undefined).size).toBe(0)
+    expect(hasAnyAdmin(parseUsers([['email', 'rol'], ['dev@gmail.com', 'dev']]))).toBe(true)
   })
 })
 

@@ -275,11 +275,6 @@ h3 {
   background: var(--negro);
   color: var(--lila);
 }
-.segmented--sm .segmented__btn {
-  min-height: 32px;
-  min-width: 60px;
-  font-size: var(--fs-sm);
-}
 
 /* ---------- Avatar ---------- */
 .avatar {
@@ -417,25 +412,6 @@ h3 {
   color: var(--lila-800);
   font-size: var(--fs-sm);
   border-bottom: 1px solid var(--lila-200);
-}
-.banner--demo {
-  background: var(--grafito);
-  color: var(--text-on-dark);
-  border-bottom: 0;
-}
-.banner--demo b {
-  color: var(--rosa-neon);
-}
-.banner__group {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--sp-2);
-}
-.banner--demo .segmented {
-  background: #3a323b;
-}
-.banner--demo .segmented__btn {
-  color: var(--lila);
 }
 
 .main {
@@ -1137,4 +1113,43 @@ textarea.input {
     animation: none !important;
     transition: none !important;
   }
+}
+
+/* ---------- Usuarios ---------- */
+.users {
+  list-style: none;
+  margin: var(--sp-4) 0;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+.users__row {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  min-height: 60px;
+  padding: var(--sp-2) var(--sp-4);
+}
+.users__row + .users__row {
+  border-top: 1px solid var(--border);
+}
+.users__email {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.users__role {
+  width: auto;
+  min-width: 150px;
+}
+.users__add {
+  display: grid;
+  gap: var(--sp-3);
+}
+.users__add h3 {
+  font-size: var(--fs-xl);
+}
+.users__add-row {
+  display: flex;
+  gap: var(--sp-3);
 }

@@ -11,9 +11,11 @@ App web instalable (PWA) para llevar el registro de clientas. Está pensada para
 
 ---
 
-## 1. Probar el demo (sin configurar nada)
+## 1. Correr la app en tu computadora
 
-Sin credenciales de Google la app arranca en **modo demo**: 200 clientas de prueba, con los mismos campos que va a tener la hoja real y entre 0 y 4 servicios cada una (algunas figuran como inactivas). Desde la barra del demo se puede cambiar entre la vista **Admin** y la vista **Lector**.
+La app siempre trabaja contra la hoja real de Google Sheets: no hay modo demo. Antes de correrla hay que copiar `.env.example` a `.env.local` y completar `VITE_GOOGLE_CLIENT_ID` y `VITE_SPREADSHEET_ID` (se obtienen en la sección 2). Sin esos dos valores la app muestra un aviso de que falta configurarla.
+
+> **Cuidado: `npm run dev` escribe en la hoja real.** Para probar cambios sin riesgo, hacé una copia de la hoja (Archivo → Hacer una copia) y poné el ID de la copia en `.env.local`. La copia conserva la pestaña `_usuarios`, así que tu cuenta sigue siendo admin.
 
 ```bash
 npm install
@@ -84,7 +86,7 @@ VITE_SPREADSHEET_ID=1AbC...xyz
    - `SPREADSHEET_ID`
 4. Cada `push` a `main` compila, corre los tests y publica en `https://<usuario>.github.io/<repo>/`. También se puede lanzar a mano desde **Actions → Publicar en GitHub Pages → Run workflow**.
 
-Si las variables están vacías se publica el modo demo. Sirve para mostrar la app antes de configurar Google.
+Si falta alguna de las dos variables, el deploy falla con un mensaje que lo explica, para no reemplazar el sitio funcionando por uno sin conexión.
 
 > Si se prefiere un repositorio privado, Netlify o Cloudflare Pages también son gratis: comando `npm run build`, carpeta `dist`, y las mismas variables con prefijo `VITE_`. Hay que agregar esa URL en los orígenes y redirecciones del cliente OAuth.
 
@@ -105,7 +107,15 @@ Si las variables están vacías se publica el modo demo. Sirve para mostrar la a
 
 Para que otra persona sea **admin**:
 1. Compartirle la hoja como **Editor**.
-2. Agregar una fila `email | admin` en `_usuarios`.
+2. Agregar la cuenta como admin: desde la app (menú → **Usuarios**) o con una fila `email | admin` en `_usuarios`.
+
+`_usuarios` es una **pestaña de la propia hoja de Google Sheets** (queda al lado de `Clientes`; la crea **Configurar hoja**). Tiene dos columnas, `email` y `rol`, y se edita abriendo la hoja desde Google Drive.
+
+Los roles posibles son `admin`, `lector` y `desarrollador`:
+- Se toleran errores de tipeo (por ejemplo, `desarolador` se toma como `desarrollador`).
+- `desarrollador` es un admin que además ve, en el menú de la app, el enlace **Abrir la hoja en Google Sheets**. Las demás admins no lo ven. Sirve para que quien usa la app día a día no abra la hoja por accidente.
+- Ese enlace se oculta, pero **no se puede bloquear**: la app guarda con el permiso de Drive de cada persona, así que quien es Editora o dueña de la hoja siempre puede abrirla desde Drive. Si hace falta una barrera real, habría que agregar un servidor intermedio.
+- Quien toca **Configurar hoja** la primera vez queda como `admin`. Si es quien desarrolla, cambiar su propia fila a `desarrollador`.
 
 > `_usuarios` solo decide qué botones muestra la app. Aunque alguien figure como admin ahí, si en Drive tiene permiso de Lector, Google rechaza cualquier cambio.
 
@@ -190,8 +200,24 @@ Todos los servicios comparten los mismos campos base y cada tipo agrega los suyo
 ### Baja de clientas (baja lógica)
 Una ficha **nunca se borra** desde la app. El botón **Desactivar** de la ficha pone `activo = FALSE` en la columna `activo` de `Clientes`:
 - la clienta deja de aparecer en la lista y en el buscador, pero **conserva todos sus servicios**;
-- cuando hay inactivas aparece **Ver inactivas (N)** sobre la lista; las muestra marcadas, y **Reactivar** la devuelve a la lista;
+- para verlas, abrí **Filtros → Estado → Inactivas (o Todas)**; aparecen marcadas, y **Reactivar** la devuelve a la lista;
 - una celda `activo` vacía cuenta como activa, así que las filas cargadas a mano entran activas. Para dar de baja a mano, escribí `no` o `FALSE`; un texto que la app no reconoce (por ejemplo, `baja`) también se toma como activa.
+
+### Buscar, filtrar y ordenar
+- **El buscador** mira todos los campos marcados `buscable` en `_campos` (por defecto: Nombre, Celular, Instagram y Datos importantes). Cada palabra tiene que aparecer, en cualquier campo y orden, sin importar tildes ni mayúsculas. No busca dentro de los servicios.
+- **Filtros fijos** (arriba en el panel **Filtros**; no dependen de `_campos`):
+  - **Estado:** Activas (por defecto), Inactivas o Todas, con la cantidad de cada una.
+  - **Servicios realizados:** elegís uno o varios tipos y aparecen las clientas que se hicieron **alguno** de ellos.
+  - **Último servicio:** rango de fechas del servicio más reciente. Si además hay tipos elegidos, se toma el último servicio **entre esos tipos**: si su último servicio fue un Lifting pero filtrás por Laminado o Henna, cuenta su último Laminado o Henna. Las clientas sin servicios no aparecen cuando se usa este filtro.
+- Después vienen los filtros de los campos de la ficha marcados `filtrable`.
+- **Ordenar por → Último servicio** deja arriba a quienes vinieron más recientemente (con la flecha, a quienes hace más que no vienen); las que no tienen servicios quedan al final. Mientras se ordena o filtra por esa fecha, cada fila muestra "Último servicio: …".
+
+### Usuarios desde la app
+En el menú de la cuenta (arriba a la derecha), las admins tienen **Usuarios**: agrega, cambia de rol y quita filas de `_usuarios` sin abrir la hoja.
+- **No da ni quita acceso a los datos.** Para que una cuenta pueda entrar, la hoja tiene que estar compartida con ella en Google Drive (Editor para admins, Lector para solo lectura). Esta pantalla solo decide qué botones ve cada cuenta.
+- Quien no figura en la lista entra como solo lectura si la hoja está compartida con ella. Por eso agregar una lectora es solo llevar un registro, y quitarla de la lista **no** le corta el acceso: eso se hace en Drive → Compartir.
+- Quitar a una admin la deja como solo lectura. Toda baja pide confirmación.
+- Nadie puede cambiarse ni quitarse a sí misma, y el rol `desarrollador` solo se cambia en la hoja.
 
 ---
 
@@ -243,23 +269,23 @@ src/config.ts            IDs de Google, nombres de pestañas, textos de la marca
 src/auth/google.ts       login con Google (popup / redirección en iPad instalado)
 src/data/sheetsClient.ts llamadas a la Google Sheets API
 src/data/sheetsRepo.ts   leer / crear / editar / eliminar / sincronizar la hoja
-src/data/demoRepo.ts     datos de prueba del modo demo
 src/data/schema.ts       lectura de _campos (por entidad) y esquema por defecto de la ficha
 src/data/entities.ts     tipos de servicio, campos base y propios, ids incrementales
 src/data/rows.ts         conversión fila de Sheets ↔ ficha / servicio
-src/search/filter.ts     buscador, filtros por tipo y orden
+src/search/filter.ts     buscador, filtros por tipo de campo y orden
+src/search/serviceFilter.ts  filtros por estado, servicios realizados y último servicio
 src/ui/theme.css         paleta y tipografía de la marca (editar acá los colores)
 src/ui/…                 pantallas y componentes
 public/brand/            logo e íconos de las historias destacadas
 ```
 
-Tests unitarios (buscador, filtros, esquema, servicios, ids, filas):
+Tests unitarios (buscador, filtros, esquema, servicios, ids, filas, roles):
 
 ```bash
 npm test
 ```
 
-Prueba de punta a punta contra una API de Google Sheets simulada (requiere Playwright con Chromium). Recorre configurar la hoja, alta de la clienta, edición, alta/edición/baja de servicios con ids incrementales, campo nuevo, columnas reordenadas, filas cargadas a mano (clienta y servicio), baja lógica y reactivación, vista de lectora, escritura rechazada, falta de acceso y login. Son tres pasos:
+Prueba de punta a punta contra una API de Google Sheets simulada (requiere Playwright con Chromium). Recorre configurar la hoja, alta de la clienta, edición, alta/edición/baja de servicios con ids incrementales, campo nuevo, columnas reordenadas, filas cargadas a mano (clienta y servicio), baja lógica y reactivación, filtros por servicios y último servicio, gestión de usuarios, vista de lectora, escritura rechazada, falta de acceso y login. Son tres pasos:
 
 1. Compilar con credenciales falsas:
 
@@ -289,7 +315,7 @@ Tomada del logo, la página de reservas y las historias destacadas de Instagram:
 | `--lila` | `#CCABCF` | botones principales (con texto negro), insignias, detalles |
 | `--negro` | `#000000` | barra superior, avatares, botón flotante, chips activos |
 | `--lila-600` | `#7A4F80` | enlaces y etiquetas sobre blanco |
-| `--rosa-neon` | `#F080B8` | foco, brillos, avisos del demo |
+| `--rosa-neon` | `#F080B8` | foco y brillos |
 | `--violeta` / `--celeste` / `--dorado` | `#C890E0` / `#4FB3E0` / `#F8D080` | acentos de las ilustraciones |
 
 Tipografía: **Lato**, la misma de la página de bienvenida. El texto blanco sobre lila de los botones de reservas tiene poco contraste (2:1), así que en la app los botones lila llevan **texto negro** (10:1), como el cartel de bienvenida.

@@ -22,6 +22,11 @@ export function todayIso(now: Date = new Date()): string {
   return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`
 }
 
+/** "1 clienta" / "2 clientas". */
+export function pluralize(n: number, singular: string, plural: string): string {
+  return `${n} ${n === 1 ? singular : plural}`
+}
+
 export function formatNumber(n: number): string {
   return n.toLocaleString(LOCALE)
 }

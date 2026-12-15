@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Eye, ExternalLink, LogOut, RefreshCw, Shield, Wrench } from 'lucide-react'
+import { Eye, ExternalLink, LogOut, RefreshCw, Shield, Users, Wrench } from 'lucide-react'
 import type { Role } from '../../types'
 import { brandImg } from '../hooks'
 
@@ -12,10 +12,11 @@ interface Props {
   sheetUrl?: string
   onRefresh: () => void
   onSync?: () => void
+  onUsers?: () => void
   onSignOut?: () => void
 }
 
-export function TopBar({ brandName, subtitle, role, email, refreshing, sheetUrl, onRefresh, onSync, onSignOut }: Props) {
+export function TopBar({ brandName, subtitle, role, email, refreshing, sheetUrl, onRefresh, onSync, onUsers, onSignOut }: Props) {
   const [open, setOpen] = useState(false)
   const ref = useRef<HTMLDivElement>(null)
   useEffect(() => {
@@ -53,6 +54,11 @@ export function TopBar({ brandName, subtitle, role, email, refreshing, sheetUrl,
                 <a className="menu__item" role="menuitem" href={sheetUrl} target="_blank" rel="noreferrer">
                   <ExternalLink size={18} /> Abrir la hoja en Google Sheets
                 </a>
+              )}
+              {role === 'admin' && onUsers && (
+                <button className="menu__item" role="menuitem" onClick={() => (setOpen(false), onUsers())}>
+                  <Users size={18} /> Usuarios
+                </button>
               )}
               {role === 'admin' && onSync && (
                 <button className="menu__item" role="menuitem" onClick={() => (setOpen(false), onSync())}>

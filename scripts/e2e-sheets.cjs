@@ -83,6 +83,9 @@ function makeFake() {
   }
 }
 
+/** Última página abierta: si algo falla, se vuelca lo que mostraba para poder diagnosticarlo. */
+let lastPage = null
+
 async function open(browser, fake, email, { width = 1180, height = 820 } = {}) {
   const ctx = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: 1 })
   const page = await ctx.newPage()
@@ -94,6 +97,15 @@ async function open(browser, fake, email, { width = 1180, height = 820 } = {}) {
       scopes: ['openid', 'email', 'https://www.googleapis.com/auth/spreadsheets.readonly', 'https://www.googleapis.com/auth/spreadsheets'],
     }))
   }, email)
+  // Los avisos duran pocos segundos: se anotan todos los que aparecen para poder comprobarlos sin depender de los tiempos.
+  await ctx.addInitScript(() => {
+    window.__toastLog = []
+    document.addEventListener('DOMContentLoaded', () => {
+      new MutationObserver((list) =>
+        list.forEach((m) => m.addedNodes.forEach((n) => n.nodeType === 1 && n.classList.contains('toast') && window.__toastLog.push(n.textContent))),
+      ).observe(document.body, { childList: true, subtree: true })
+    })
+  })
   await ctx.route('https://accounts.google.com/**', (r) => r.fulfill({ status: 200, body: '' }))
   await ctx.route('https://sheets.googleapis.com/**', async (route) => {
     const req = route.request()
@@ -101,9 +113,17 @@ async function open(browser, fake, email, { width = 1180, height = 820 } = {}) {
     await route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(json) })
   })
   await page.goto(APP)
+  lastPage = page
   return { page, errors, ctx }
 }
 
+/** Avisos que aparecieron desde que se contaron: no dependen de cuánto dura el aviso en pantalla. */
+const toastCount = (page) => page.evaluate(() => window.__toastLog.length)
+const waitToast = (page, text, since = 0) =>
+  page.waitForFunction(([t, n]) => window.__toastLog.slice(n).some((x) => x.includes(t)), [text, since]).catch(async (e) => {
+    const seen = await page.evaluate((n) => window.__toastLog.slice(n), since)
+    throw new Error(`No apareció el aviso "${text}". Avisos vistos: ${JSON.stringify(seen)}\n${e.message}`)
+  })
 const sheet = (fake, t) => fake.book.sheets.find((s) => s.title === t).rows.filter((r) => r && r.some((c) => c !== '' && c != null))
 const today = (() => { const d = new Date(); const p = (n) => String(n).padStart(2, '0'); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}` })()
 const TABS = ['Lifting', 'Laminado', 'Henna', 'Alisado', 'Micropigmentacion']
@@ -268,14 +288,48 @@ const TABS = ['Lifting', 'Laminado', 'Henna', 'Alisado', 'Micropigmentacion']
   assert.strictEqual(sheet(fake, 'Lifting').length, 2, 'sus servicios se conservan')
   await page.waitForSelector('.detail >> text=Inactiva')
   assert.strictEqual(await page.locator('.client-row >> text=Lucía').count(), 0, 'sale de la lista')
-  await page.click('text=Ver inactivas (1)')
+  // Las inactivas se ven con el filtro Estado
+  await page.click('.btn--filter')
+  await page.click('.drawer button:has-text("Inactivas (1)")')
+  await page.click('.drawer [aria-label="Cerrar filtros"]')
   await page.waitForSelector('.client-row--inactive >> text=Lucía Méndez Silva')
+  await page.waitForSelector('.active-filters >> text=Estado: Inactivas')
   await page.screenshot({ path: out + 'e2e-4-inactiva.png' })
   await page.click('.detail button:has-text("Reactivar")')
   await page.waitForSelector('text=Ficha reactivada.')
   assert.strictEqual(sheet(fake, 'Clientes')[1][6], true)
-  assert.strictEqual(await page.locator('text=Ver inactivas').count(), 0, 'sin inactivas no hay enlace')
+  // con el filtro Inactivas, reactivarla no la hace desaparecer de la lista: el filtro pasa a "Todas"
+  await page.waitForSelector('.active-filters >> text=Estado: Todas')
+  await page.click('[aria-label="Quitar filtro: Estado: Todas"]')
+  await page.waitForSelector('.client-row >> text=Lucía Méndez Silva')
   console.log('✓ baja lógica y reactivación (la fila y los servicios no se pierden)')
+
+  // 7c. Filtros por servicios realizados y último servicio, y orden por último servicio
+  const lastSection = '.drawer section:has(h3:text-is("Último servicio"))'
+  await page.click('.btn--filter')
+  await page.click('.drawer .chip >> text=Henna')
+  await page.screenshot({ path: out + 'e2e-8-filtros.png' })
+  await page.click('.drawer [aria-label="Cerrar filtros"]')
+  await page.waitForSelector('.active-filters >> text=Servicios: Henna')
+  assert.strictEqual(await page.locator('.client-row').count(), 1, 'solo quien se hizo una henna')
+  assert.ok(await page.locator('.client-row >> text=Lucía').count())
+  await page.click('.btn--filter')
+  await page.fill(`${lastSection} input >> nth=0`, '2099-01-01')
+  await page.click('.drawer [aria-label="Cerrar filtros"]')
+  await page.waitForSelector('text=No encontramos clientas con esa búsqueda.')
+  await page.click('.btn--filter')
+  await page.fill(`${lastSection} input >> nth=0`, '')
+  await page.fill(`${lastSection} input >> nth=1`, '2099-12-31')
+  await page.click('.drawer [aria-label="Cerrar filtros"]')
+  await page.waitForSelector('.client-row >> text=Último de los elegidos:') // con un tipo elegido, la fecha es la de esos tipos
+  await page.click('text=Quitar todos')
+  await page.waitForSelector('.client-row >> text=Sofía Pereira')
+  assert.strictEqual(await page.locator('.active-filters').count(), 0, 'sin filtros no quedan chips')
+  await page.selectOption('.sort select', { label: 'Último servicio' })
+  await page.waitForSelector('.client-row >> text=Sin servicios')
+  await page.waitForSelector('.client-row >> text=Último servicio:')
+  await page.selectOption('.sort select', { label: 'Nombre' })
+  console.log('✓ filtros por servicios realizados y último servicio, y orden por último servicio')
 
   // Hoja a la que le falta la columna `activo` (por ejemplo, de una versión anterior): no se finge que se guardó,
   // se sincroniza y recién entonces se puede desactivar.
@@ -299,6 +353,84 @@ const TABS = ['Lifting', 'Laminado', 'Henna', 'Alisado', 'Micropigmentacion']
   console.log('✓ columna activo ausente: se sincroniza y la baja se guarda de verdad')
   assert.deepStrictEqual(errors, [])
 
+  // 7b. El enlace para abrir la hoja en Google Sheets es solo del desarrollador
+  const openLink = 'text=Abrir la hoja en Google Sheets'
+  await page.click('.user-btn')
+  await page.waitForSelector('.menu__pop')
+  assert.strictEqual(await page.locator(openLink).count(), 0, 'una admin común no ve el enlace a la hoja')
+  assert.ok(await page.locator('.menu__pop >> text=Sincronizar hoja').count(), 'pero sí el resto del menú')
+  await page.click('.topbar__name')
+  fake.book.sheets.find((s) => s.title === '_usuarios').rows[1][1] = 'Desarrollador'
+  await page.click('[aria-label="Actualizar datos"]')
+  await page.click('.user-btn')
+  await page.waitForSelector(openLink)
+  console.log('✓ el enlace a la hoja solo aparece con el rol desarrollador')
+  await page.click('.topbar__name')
+  fake.book.sheets.find((s) => s.title === '_usuarios').rows[1][1] = 'admin' // vuelve a ser admin común para los pasos siguientes
+  assert.deepStrictEqual(errors, [])
+
+  // 7d. Usuarios: agregar, cambiar de rol y quitar cuentas de `_usuarios` desde la app
+  const usersTab = () => sheet(fake, '_usuarios')
+  const dlg = '.sheet[aria-label="Usuarios"]'
+  fake.book.sheets.find((s) => s.title === '_usuarios').rows.push(['dev@example.com', 'desarrollador'])
+  await page.click('[aria-label="Actualizar datos"]')
+  await page.click('.user-btn')
+  await page.click('.menu__item >> text=Usuarios')
+  await page.waitForSelector(dlg)
+  assert.ok(await page.locator(`${dlg} >> text=Vos`).count(), 'su propia fila está marcada')
+  assert.strictEqual(await page.locator(`${dlg} [aria-label="Rol de ine@example.com"]`).count(), 0, 'no puede cambiarse su propio rol')
+  assert.strictEqual(await page.locator(`${dlg} [aria-label="Quitar a ine@example.com"]`).count(), 0, 'ni quitarse')
+  assert.strictEqual(await page.locator(`${dlg} [aria-label="Quitar a dev@example.com"]`).count(), 0, 'al desarrollador no se lo puede quitar desde la app')
+  await page.fill(`${dlg} [aria-label="Correo de la cuenta"]`, 'nombre')
+  await page.click(`${dlg} button:has-text("Agregar")`)
+  await page.waitForSelector(`${dlg} >> text=correo válido`)
+  let before = await toastCount(page)
+  await page.fill(`${dlg} [aria-label="Correo de la cuenta"]`, '  Nueva@Example.com ')
+  await page.click(`${dlg} button:has-text("Agregar")`)
+  await waitToast(page, 'Lectora agregada', before)
+  assert.deepStrictEqual(usersTab().at(-1), ['nueva@example.com', 'lector'], 'se guarda en minúsculas y como lectora')
+  await page.fill(`${dlg} [aria-label="Correo de la cuenta"]`, 'nueva@example.com')
+  await page.click(`${dlg} button:has-text("Agregar")`)
+  await page.waitForSelector(`${dlg} >> text=ya figura`)
+  await page.selectOption(`${dlg} [aria-label="Rol de la cuenta nueva"]`, 'admin')
+  await page.fill(`${dlg} [aria-label="Correo de la cuenta"]`, 'otra@example.com')
+  before = await toastCount(page)
+  await page.click(`${dlg} button:has-text("Agregar")`)
+  await waitToast(page, 'Admin agregada', before)
+  assert.deepStrictEqual(usersTab().at(-1), ['otra@example.com', 'admin'])
+  // Pasar una admin a solo lectura es una baja: pide confirmación y, si se cancela, no se toca nada
+  await page.selectOption(`${dlg} [aria-label="Rol de otra@example.com"]`, 'lector')
+  await page.click('.dialog button:has-text("Cancelar")')
+  assert.deepStrictEqual(usersTab().at(-1), ['otra@example.com', 'admin'], 'cancelar no cambia el rol')
+  await page.selectOption(`${dlg} [aria-label="Rol de otra@example.com"]`, 'lector')
+  before = await toastCount(page)
+  await page.click('.dialog button:has-text("Dejar como solo lectura")')
+  await waitToast(page, 'Rol actualizado', before)
+  assert.deepStrictEqual(usersTab().at(-1), ['otra@example.com', 'lector'])
+  await page.screenshot({ path: out + 'e2e-9-usuarios.png' })
+  // Quitar pide confirmación; si se cancela no se toca nada
+  await page.click(`${dlg} [aria-label="Quitar a nueva@example.com"]`)
+  await page.mouse.click(5, 5) // tocar el fondo de la confirmación la cancela, pero no cierra la pantalla de usuarios
+  await page.waitForSelector('.dialog', { state: 'detached' })
+  assert.ok(await page.locator(dlg).count(), 'la pantalla de usuarios sigue abierta')
+  assert.strictEqual(usersTab().length, 5, 'cancelar no borra nada')
+  await page.click(`${dlg} [aria-label="Quitar a nueva@example.com"]`)
+  before = await toastCount(page)
+  await page.click('.dialog button:has-text("Quitar")')
+  await waitToast(page, 'Cuenta quitada', before)
+  assert.deepStrictEqual(usersTab().map((r) => r[0]), ['email', 'ine@example.com', 'dev@example.com', 'otra@example.com'], 'solo se borró esa fila')
+  // Si mientras tanto otra persona le sacó el rol de admin, el cambio se rechaza leyendo la hoja tal como está
+  const usersSheet = fake.book.sheets.find((s) => s.title === '_usuarios')
+  usersSheet.rows[1][1] = 'lector'
+  await page.click(`${dlg} [aria-label="Quitar a otra@example.com"]`)
+  before = await toastCount(page)
+  await page.click('.dialog button:has-text("Quitar")')
+  await waitToast(page, 'ya no figura como admin', before)
+  assert.ok(usersTab().some((r) => r[0] === 'otra@example.com'), 'no se borró nada')
+  usersSheet.rows[1][1] = 'admin'
+  console.log('✓ usuarios: alta, duplicado, cambio de rol y baja con confirmación; protegidos el desarrollador y la propia cuenta')
+  await page.click(`${dlg} [aria-label="Cerrar"]`)
+
   // 8. Lectora: sin botones de edición, pero ve los servicios
   fake.readOnlyToken = true
   ;({ page, errors } = await open(browser, fake, 'ayudante@example.com'))
@@ -308,6 +440,9 @@ const TABS = ['Lifting', 'Laminado', 'Henna', 'Alisado', 'Micropigmentacion']
   assert.strictEqual(await page.locator('.detail >> text=Editar').count(), 0)
   assert.strictEqual(await page.locator('.detail >> text=Desactivar').count(), 0)
   assert.strictEqual(await page.locator('.services >> text=Nuevo servicio').count(), 0)
+  await page.click('.user-btn')
+  assert.strictEqual(await page.locator('text=Abrir la hoja en Google Sheets').count(), 0, 'la lectora no ve el enlace a la hoja')
+  await page.click('.topbar__name')
   await page.click('.service-row >> nth=0')
   await page.waitForSelector('.sheet >> text=Resultado')
   assert.strictEqual(await page.locator('.sheet button:has-text("Editar")').count(), 0)
@@ -315,18 +450,27 @@ const TABS = ['Lifting', 'Laminado', 'Henna', 'Alisado', 'Micropigmentacion']
   console.log('✓ vista de solo lectura')
 
   // 9. Admin cuya cuenta perdió el permiso de Editor en Drive → aviso claro (en la ficha y en un servicio)
+  // Hay una fila cargada a mano sin id: la sincronización automática intenta escribir y Drive la rechaza (403).
+  // La admin tiene que seguir adentro, leyendo la hoja, y no ver la pantalla de "sin acceso".
+  // (el nombre empieza con Z para que quede al final de la lista y no sea la ficha seleccionada)
+  const clientesTab = fake.book.sheets.find((s) => s.title === 'Clientes')
+  clientesTab.rows.push(clientesTab.rows[0].map((h) => (h === 'nombre' ? 'Zúñiga (cargada a mano)' : '')))
   ;({ page } = await open(browser, fake, 'ine@example.com'))
   await page.waitForSelector('.client-row')
+  await page.waitForFunction(() => window.__toastLog.some((t) => t.includes('no puede modificar la hoja en Drive')))
+  assert.strictEqual(await page.locator('text=Sin acceso a la hoja').count(), 0, 'un 403 al sincronizar no la saca de la app')
+  let seen = await toastCount(page)
   await page.click('.fab')
   await page.fill('#f-nombre', 'X')
   await page.click('.sheet button[type=submit]')
-  await page.waitForSelector('text=Tu cuenta no tiene permiso de edición')
+  await waitToast(page, 'Tu cuenta no tiene permiso de edición', seen)
   await page.click('.sheet [aria-label="Cerrar"]')
   await page.click('.services button:has-text("Nuevo servicio")')
   await page.click('.dialog .chip >> text=Laminado')
   await page.fill('#f-tiempo_paso_1', '10')
+  seen = await toastCount(page)
   await page.click('.sheet button[type=submit]')
-  await page.waitForSelector('text=Tu cuenta no tiene permiso de edición')
+  await waitToast(page, 'Tu cuenta no tiene permiso de edición', seen)
   assert.strictEqual(sheet(fake, 'Laminado').length, 1, 'no se escribió nada')
   console.log('✓ escritura rechazada por Google (403) informada')
   fake.readOnlyToken = false
@@ -348,7 +492,16 @@ const TABS = ['Lifting', 'Laminado', 'Henna', 'Alisado', 'Micropigmentacion']
   console.log('✓ pantalla de login')
 
   await browser.close()
-})().catch((e) => {
+})().catch(async (e) => {
   console.error('FALLÓ:', e)
+  if (lastPage) {
+    try {
+      console.error('PANTALLA:', JSON.stringify((await lastPage.innerText('body')).slice(0, 1500)))
+      console.error('AVISOS:', JSON.stringify(await lastPage.evaluate(() => window.__toastLog)))
+      await lastPage.screenshot({ path: out + 'e2e-fallo.png' })
+    } catch {
+      /* la página ya no está */
+    }
+  }
   process.exit(1)
 })

@@ -1,0 +1,7 @@
+node_modules
+dist
+dev-dist
+.env.local
+*.log
+e2e-shots
+dist-e2e

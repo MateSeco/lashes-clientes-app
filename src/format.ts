@@ -1,0 +1,33 @@
+import type { Client, FieldDef } from './types'
+import { valueToText } from './search/filter'
+
+const LOCALE = 'es-UY'
+
+export function formatDate(iso: string): string {
+  if (!iso) return ''
+  const [y, m, d] = iso.slice(0, 10).split('-').map(Number)
+  if (!y || !m || !d) return iso
+  return new Date(y, m - 1, d).toLocaleDateString(LOCALE, { day: 'numeric', month: 'short', year: 'numeric' })
+}
+
+export function formatDateTime(iso: string): string {
+  const d = new Date(iso)
+  if (!iso || isNaN(d.getTime())) return ''
+  return d.toLocaleString(LOCALE, { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })
+}
+
+export function formatNumber(n: number): string {
+  return n.toLocaleString(LOCALE)
+}
+
+/** "Ana", "Pérez" → "Ana Pérez" (con los campos que forman el nombre visible). */
+export function displayName(client: Client, title: FieldDef[]): string {
+  const s = title.map((f) => valueToText(client.values[f.key]).trim()).filter(Boolean).join(' ')
+  return s || 'Sin nombre'
+}
+
+export function initials(name: string): string {
+  const parts = name.split(/\s+/).filter(Boolean)
+  const letters = parts.length > 1 ? [parts[0][0], parts[parts.length - 1][0]] : [parts[0]?.[0] ?? '?']
+  return letters.join('').toUpperCase()
+}

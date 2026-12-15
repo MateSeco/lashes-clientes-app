@@ -1,4 +1,4 @@
-import type { Client, ClientValues, FieldDef, Role } from '../types'
+import type { Client, ClientValues, FieldDef, Role, Service, ServiceKey } from '../types'
 
 export interface PendingSync {
   missingSheets: string[]
@@ -7,10 +7,14 @@ export interface PendingSync {
 }
 
 export interface LoadResult {
+  /** Campos de la ficha de la clienta. */
   fields: FieldDef[]
   clients: Client[]
+  /** Campos de cada tipo de servicio, con los campos base (fecha y resultado) ya incluidos. */
+  serviceSchemas: Record<ServiceKey, FieldDef[]>
+  services: Service[]
   role: Role
-  /** Faltan pestañas o encabezados, o todavía nadie figura como admin. */
+  /** Faltan las pestañas principales o sus encabezados, o todavía nadie figura como admin. */
   needsSetup: boolean
   pending: PendingSync
 }
@@ -19,9 +23,16 @@ export interface LoadResult {
 export interface DataRepo {
   readonly kind: 'sheets' | 'demo'
   load(): Promise<LoadResult>
+
   create(values: ClientValues): Promise<Client>
   update(id: string, values: ClientValues): Promise<Client>
-  remove(id: string): Promise<void>
+  /** Baja y alta lógicas: la fila nunca se borra, solo cambia la columna `activo`. */
+  setActive(id: string, active: boolean): Promise<Client>
+
+  createService(type: ServiceKey, clientId: string, values: ClientValues): Promise<Service>
+  updateService(type: ServiceKey, id: string, values: ClientValues): Promise<Service>
+  removeService(type: ServiceKey, id: string): Promise<void>
+
   /** Crea pestañas/columnas faltantes, asigna ids y registra a quien la ejecuta como admin si no hay ninguno. */
   sync(): Promise<void>
   /** URL para abrir la hoja (solo Sheets). */

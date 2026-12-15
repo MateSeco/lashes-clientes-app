@@ -16,6 +16,12 @@ export function formatDateTime(iso: string): string {
   return d.toLocaleString(LOCALE, { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })
 }
 
+/** Hoy en formato aaaa-mm-dd según la hora local (toISOString usaría UTC y de noche daría el día siguiente). */
+export function todayIso(now: Date = new Date()): string {
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`
+}
+
 export function formatNumber(n: number): string {
   return n.toLocaleString(LOCALE)
 }

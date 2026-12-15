@@ -1,33 +1,14 @@
-import type { Client, ClientValues, FieldDef, Role } from '../types'
-import { DEFAULT_SCHEMA, field } from './schema'
+import type { Client, ClientValues, FieldDef, Role, Service, ServiceKey } from '../types'
+import { DEFAULT_SCHEMA } from './schema'
+import { SERVICE_LIST, SERVICE_TYPES, nextServiceId, serviceSchemas } from './entities'
 import { newId, nowIso } from './rows'
 import { AppError } from './errors'
+import { todayIso } from '../format'
 import type { DataRepo, LoadResult } from './repo'
 
-/**
- * Esquema de DEMOSTRACIÓN: los 3 campos acordados + campos de ejemplo para mostrar
- * cómo se ven los distintos tipos y filtros. La hoja real arranca solo con Nombre, Apellido y Email.
- */
-export const DEMO_SCHEMA: FieldDef[] = [
-  ...DEFAULT_SCHEMA,
-  field('telefono', 'Teléfono', 'telefono', { searchable: true, order: 4 }),
-  field('servicio', 'Servicio', 'seleccion', {
-    inList: true,
-    filterable: true,
-    searchable: true,
-    options: ['Clásicas', 'Volumen', 'Híbridas', 'Lifting', 'Micro'],
-    order: 5,
-  }),
-  field('ultima_visita', 'Última visita', 'fecha', { filterable: true, order: 6 }),
-  field('sellos', 'Sellos en tarjeta', 'numero', { filterable: true, order: 7 }),
-  field('alergias', 'Alergias', 'multiseleccion', {
-    filterable: true,
-    options: ['Látex', 'Cianoacrilato', 'Parches de gel'],
-    order: 8,
-  }),
-  field('activa', 'Clienta activa', 'booleano', { filterable: true, order: 9 }),
-  field('notas', 'Notas', 'texto_largo', { searchable: true, order: 10 }),
-]
+/** El demo usa los mismos campos que la hoja real, así se ve exactamente cómo va a quedar. */
+export const DEMO_SCHEMA: FieldDef[] = DEFAULT_SCHEMA
+const DEMO_SERVICE_SCHEMAS = serviceSchemas(undefined)
 
 const NOMBRES = [
   'Ana', 'Lucía', 'Sofía', 'Valentina', 'Martina', 'Camila', 'Florencia', 'Agustina', 'Micaela', 'Victoria',
@@ -39,15 +20,18 @@ const APELLIDOS = [
   'Méndez', 'Núñez', 'Álvarez', 'Castro', 'Suárez', 'Ramos', 'Sosa', 'Acosta', 'Benítez', 'Olivera',
   'Cabrera', 'Ferreira', 'Díaz', 'Romero', 'Torres', 'Vázquez', 'Morales', 'Ortiz', 'Viera', 'Techera',
 ]
-const NOTAS = [
+const DATOS = [
   'Prefiere turnos de tarde.',
   'Ojos sensibles: usar parches de gel.',
   'Le gusta el efecto ojo de gato.',
-  'Viene cada 3 semanas para el service.',
-  'Pidió probar volumen en la próxima.',
+  'Alergia al látex.',
+  'Viene siempre con una amiga.',
   '',
   '',
 ]
+const MOLDES = ['S', 'M', 'L', 'M+']
+const COLORES = ['Marrón', 'Negro', 'Castaño', 'Chocolate']
+const PRODUCTOS = ['Keratina', 'Botox capilar', 'Tanino']
 
 /** Generador pseudoaleatorio con semilla: los datos de prueba son siempre los mismos. */
 function rng(seed: number) {
@@ -57,29 +41,67 @@ function rng(seed: number) {
   }
 }
 
+const isoDay = (d: Date) => todayIso(d) // fecha local, sin corrimientos por zona horaria
+
 export function generateDemoClients(count = 200): Client[] {
   const r = rng(42)
   const pick = <T,>(arr: readonly T[]) => arr[Math.floor(r() * arr.length)]
   const slug = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/\s+/g, '')
   const out: Client[] = []
   for (let i = 0; i < count; i++) {
-    const nombre = pick(NOMBRES)
-    const apellido = pick(APELLIDOS)
+    const nombre = `${pick(NOMBRES)} ${pick(APELLIDOS)}`
     const day = new Date(2026, 11, 15 - Math.floor(r() * 400))
     const created = new Date(day.getTime() - Math.floor(r() * 300) * 86400000)
     const values: ClientValues = {
       nombre,
-      apellido,
-      email: r() < 0.9 ? `${slug(nombre)}.${slug(apellido)}${i}@ejemplo.com` : '',
-      telefono: r() < 0.85 ? `09${Math.floor(1 + r() * 9)} ${String(Math.floor(r() * 1000)).padStart(3, '0')} ${String(Math.floor(r() * 1000)).padStart(3, '0')}` : '',
-      servicio: pick(['Clásicas', 'Volumen', 'Híbridas', 'Lifting', 'Micro', 'Volumen', 'Clásicas']),
-      ultima_visita: day.toISOString().slice(0, 10),
-      sellos: Math.floor(r() * 11),
-      alergias: r() < 0.15 ? [pick(['Látex', 'Cianoacrilato', 'Parches de gel'])] : [],
-      activa: r() < 0.8,
-      notas: pick(NOTAS),
+      celular:
+        r() < 0.9
+          ? `09${Math.floor(1 + r() * 9)} ${String(Math.floor(r() * 1000)).padStart(3, '0')} ${String(Math.floor(r() * 1000)).padStart(3, '0')}`
+          : '',
+      instagram: r() < 0.7 ? `@${slug(nombre)}${Math.floor(r() * 99)}` : '',
+      fecha_de_nacimiento: isoDay(new Date(1970 + Math.floor(r() * 40), Math.floor(r() * 12), 1 + Math.floor(r() * 28))),
+      datos_importantes: pick(DATOS),
     }
-    out.push({ id: `demo-${i + 1}`, values, createdAt: created.toISOString(), updatedAt: day.toISOString() })
+    out.push({
+      id: `demo-${i + 1}`,
+      values,
+      createdAt: created.toISOString(),
+      updatedAt: day.toISOString(),
+      active: r() < 0.9,
+    })
+  }
+  return out
+}
+
+/** Entre 0 y 4 servicios por clienta, con ids incrementales por tipo (LIF-0001, LAM-0001…). */
+export function generateDemoServices(clients: Client[]): Service[] {
+  const r = rng(7)
+  const pick = <T,>(arr: readonly T[]) => arr[Math.floor(r() * arr.length)]
+  const mins = () => 5 * (2 + Math.floor(r() * 7)) // 10–40 min
+  const counters = {} as Record<ServiceKey, number>
+  const out: Service[] = []
+  for (const c of clients) {
+    const n = Math.floor(r() * 5)
+    for (let k = 0; k < n; k++) {
+      const t = pick(SERVICE_LIST)
+      counters[t.key] = (counters[t.key] ?? 0) + 1
+      const date = new Date(2026, 11, 15 - Math.floor(r() * 365))
+      const extra: Record<ServiceKey, ClientValues> = {
+        lifting: { molde_paso_1: pick(MOLDES), tiempo_paso_1: mins(), molde_paso_2: pick(MOLDES), tiempo_paso_2: mins() },
+        laminado: { tiempo_paso_1: mins(), tiempo_paso_2: mins() },
+        henna: { color: pick(COLORES), tiempo: mins() },
+        alisado: { producto: pick(PRODUCTOS), tiempo_de_accion: mins(), temperatura_plancha: pick([180, 200, 210, 230]) },
+        micropigmentacion: { aguja: pick(['1RL', '3RL', '5RL']), color: pick(COLORES) },
+      }
+      out.push({
+        id: `${t.prefix}-${String(counters[t.key]).padStart(4, '0')}`,
+        type: t.key,
+        clientId: c.id,
+        values: { fecha: isoDay(date), ...extra[t.key], resultado: 6 + Math.floor(r() * 5) },
+        createdAt: date.toISOString(),
+        updatedAt: date.toISOString(),
+      })
+    }
   }
   return out
 }
@@ -92,6 +114,7 @@ export class DemoRepo implements DataRepo {
   readonly kind = 'demo' as const
   readonly sheetUrl = undefined
   private clients = generateDemoClients()
+  private services = generateDemoServices(this.clients)
 
   get role(): Role {
     return (localStorage.getItem(ROLE_KEY) as Role) === 'lector' ? 'lector' : 'admin'
@@ -105,6 +128,8 @@ export class DemoRepo implements DataRepo {
     return {
       fields: DEMO_SCHEMA,
       clients: this.clients.map((c) => ({ ...c, values: { ...c.values } })),
+      serviceSchemas: DEMO_SERVICE_SCHEMAS,
+      services: this.services.map((s) => ({ ...s, values: { ...s.values } })),
       role: this.role,
       needsSetup: false,
       pending: { missingSheets: [], missingColumns: [], rowsWithoutId: 0 },
@@ -119,24 +144,57 @@ export class DemoRepo implements DataRepo {
     await delay()
     this.assertAdmin()
     const now = nowIso()
-    const c: Client = { id: newId(), values: { ...values }, createdAt: now, updatedAt: now }
+    const c: Client = { id: newId(), values: { ...values }, createdAt: now, updatedAt: now, active: true }
     this.clients.push(c)
     return c
+  }
+
+  private clientIndex(id: string): number {
+    const i = this.clients.findIndex((c) => c.id === id)
+    if (i < 0) throw new AppError('conflict', 'La ficha ya no existe.')
+    return i
   }
 
   async update(id: string, values: ClientValues): Promise<Client> {
     await delay()
     this.assertAdmin()
-    const i = this.clients.findIndex((c) => c.id === id)
-    if (i < 0) throw new AppError('conflict', 'La ficha ya no existe.')
+    const i = this.clientIndex(id)
     this.clients[i] = { ...this.clients[i], values: { ...values }, updatedAt: nowIso() }
     return this.clients[i]
   }
 
-  async remove(id: string): Promise<void> {
+  async setActive(id: string, active: boolean): Promise<Client> {
     await delay()
     this.assertAdmin()
-    this.clients = this.clients.filter((c) => c.id !== id)
+    const i = this.clientIndex(id)
+    this.clients[i] = { ...this.clients[i], active, updatedAt: nowIso() }
+    return this.clients[i]
+  }
+
+  async createService(type: ServiceKey, clientId: string, values: ClientValues): Promise<Service> {
+    await delay()
+    this.assertAdmin()
+    this.clientIndex(clientId)
+    const now = nowIso()
+    const id = nextServiceId(SERVICE_TYPES[type].prefix, this.services.filter((s) => s.type === type).map((s) => s.id))
+    const s: Service = { id, type, clientId, values: { ...values }, createdAt: now, updatedAt: now }
+    this.services.push(s)
+    return s
+  }
+
+  async updateService(type: ServiceKey, id: string, values: ClientValues): Promise<Service> {
+    await delay()
+    this.assertAdmin()
+    const i = this.services.findIndex((s) => s.type === type && s.id === id)
+    if (i < 0) throw new AppError('conflict', 'El servicio ya no existe.')
+    this.services[i] = { ...this.services[i], values: { ...values }, updatedAt: nowIso() }
+    return this.services[i]
+  }
+
+  async removeService(type: ServiceKey, id: string): Promise<void> {
+    await delay()
+    this.assertAdmin()
+    this.services = this.services.filter((s) => !(s.type === type && s.id === id))
   }
 
   async sync(): Promise<void> {

@@ -1,4 +1,4 @@
-import type { Client, ClientValues, FieldDef, FieldType, FieldValue } from '../types'
+import type { Client, ClientValues, FieldDef, FieldType, FieldValue, Service, ServiceKey } from '../types'
 import { parseBool, slugify } from '../text'
 import { META_KEYS, parseOptions } from './schema'
 
@@ -92,17 +92,40 @@ export function isEmpty(value: FieldValue): boolean {
   return value === null || value === '' || (Array.isArray(value) && value.length === 0)
 }
 
-/** Fila de la pestaña Clientes → objeto Client (id '' si la fila no tiene id). */
-export function rowToClient(index: Map<string, number>, row: Row, fields: FieldDef[]): Client {
-  const at = (key: string): Cell => {
+/** Lector de celdas por nombre de columna. */
+function reader(index: Map<string, number>, row: Row) {
+  return (key: string): Cell => {
     const i = index.get(key)
     return i === undefined ? undefined : row[i]
   }
+}
+
+function readValues(at: (key: string) => Cell, fields: FieldDef[]): ClientValues {
   const values: ClientValues = {}
   for (const f of fields) values[f.key] = parseCell(at(f.key), f.type)
+  return values
+}
+
+/** Fila de la pestaña Clientes → objeto Client (id '' si la fila no tiene id). Sin dato en `activo` = activa. */
+export function rowToClient(index: Map<string, number>, row: Row, fields: FieldDef[]): Client {
+  const at = reader(index, row)
   return {
     id: String(at(META_KEYS.id) ?? '').trim(),
-    values,
+    values: readValues(at, fields),
+    createdAt: String(at(META_KEYS.created) ?? ''),
+    updatedAt: String(at(META_KEYS.updated) ?? ''),
+    active: parseBool(at(META_KEYS.active)) ?? true,
+  }
+}
+
+/** Fila de la pestaña de un tipo de servicio → objeto Service (id '' si la fila no tiene id). */
+export function rowToService(type: ServiceKey, index: Map<string, number>, row: Row, fields: FieldDef[]): Service {
+  const at = reader(index, row)
+  return {
+    id: String(at(META_KEYS.id) ?? '').trim(),
+    type,
+    clientId: String(at(META_KEYS.clientId) ?? '').trim(),
+    values: readValues(at, fields),
     createdAt: String(at(META_KEYS.created) ?? ''),
     updatedAt: String(at(META_KEYS.updated) ?? ''),
   }
@@ -113,22 +136,81 @@ export function isBlankRow(row: Row): boolean {
   return row.every((c) => c === null || c === undefined || String(c).trim() === '')
 }
 
+interface RowSource {
+  id: string
+  values: ClientValues
+  createdAt: string
+  updatedAt: string
+}
+
 /**
- * Objeto Client → fila alineada con `header`.
- * Las columnas que no corresponden a ningún campo conocido conservan el valor de `existing`,
- * así no se pierden datos que el admin haya agregado a mano en la hoja.
+ * Registro → fila alineada con `header`. `meta` aporta las columnas internas propias de cada pestaña
+ * (`activo`, `cliente_id`). Las columnas que no corresponden a ningún campo conocido conservan el valor de
+ * `existing`, así no se pierden datos que el admin haya agregado a mano en la hoja.
  */
-export function clientToRow(header: Row, client: Client, fields: FieldDef[], existing: Row = []): Cell[] {
+function toRow(header: Row, rec: RowSource, fields: FieldDef[], meta: Record<string, Cell>, existing: Row): Cell[] {
   const byKey = new Map(fields.map((f) => [f.key, f]))
   return header.map((h, i) => {
     const key = slugify(String(h ?? ''))
-    if (key === META_KEYS.id) return client.id
-    if (key === META_KEYS.created) return client.createdAt
-    if (key === META_KEYS.updated) return client.updatedAt
+    if (key === META_KEYS.id) return rec.id
+    if (key === META_KEYS.created) return rec.createdAt
+    if (key === META_KEYS.updated) return rec.updatedAt
+    if (key in meta) return meta[key]
     const f = byKey.get(key)
-    if (f) return serializeValue(client.values[f.key] ?? emptyValue(f.type), f.type)
+    if (f) return serializeValue(rec.values[f.key] ?? emptyValue(f.type), f.type)
     return existing[i] ?? ''
   })
+}
+
+/** Una celda a escribir: índice de columna (0-based) y valor. */
+export interface CellUpdate {
+  col: number
+  value: Cell
+}
+
+const hasContent = (c: Cell) => String(c ?? '').trim() !== ''
+
+/**
+ * Celdas que la app administra de un registro, para ACTUALIZAR una fila existente sin reescribirla entera.
+ * Así no se tocan las columnas propias de la admin (fórmulas, formatos, notas) ni se pisa un cambio que otra
+ * persona haya hecho en ellas mientras tanto. Si un campo queda vacío pero la celda tenía algo que la app no
+ * entiende (por ejemplo "20 min" en un número), se conserva en vez de borrarlo en silencio.
+ */
+function managedCells(header: Row, rec: RowSource, fields: FieldDef[], meta: Record<string, Cell>, existing: Row): CellUpdate[] {
+  const byKey = new Map(fields.map((f) => [f.key, f]))
+  const out: CellUpdate[] = []
+  header.forEach((h, col) => {
+    const key = slugify(String(h ?? ''))
+    if (key === META_KEYS.id) return void out.push({ col, value: rec.id })
+    if (key === META_KEYS.created) return void out.push({ col, value: rec.createdAt })
+    if (key === META_KEYS.updated) return void out.push({ col, value: rec.updatedAt })
+    if (key in meta) return void out.push({ col, value: meta[key] })
+    const f = byKey.get(key)
+    if (!f) return
+    const value = serializeValue(rec.values[f.key] ?? emptyValue(f.type), f.type)
+    const kept = existing[col]
+    if (value === '' && hasContent(kept) && isEmpty(parseCell(kept, f.type))) return // ilegible para la app: no se borra
+    out.push({ col, value })
+  })
+  return out
+}
+
+export function clientCellUpdates(header: Row, client: Client, fields: FieldDef[], existing: Row = []): CellUpdate[] {
+  return managedCells(header, client, fields, { [META_KEYS.active]: client.active }, existing)
+}
+
+export function serviceCellUpdates(header: Row, service: Service, fields: FieldDef[], existing: Row = []): CellUpdate[] {
+  return managedCells(header, service, fields, { [META_KEYS.clientId]: service.clientId }, existing)
+}
+
+/** Objeto Client → fila de la pestaña Clientes. */
+export function clientToRow(header: Row, client: Client, fields: FieldDef[], existing: Row = []): Cell[] {
+  return toRow(header, client, fields, { [META_KEYS.active]: client.active }, existing)
+}
+
+/** Objeto Service → fila de la pestaña de su tipo. */
+export function serviceToRow(header: Row, service: Service, fields: FieldDef[], existing: Row = []): Cell[] {
+  return toRow(header, service, fields, { [META_KEYS.clientId]: service.clientId }, existing)
 }
 
 export function newId(): string {

@@ -1,4 +1,4 @@
-import type { Client, FieldDef, FieldValue, FilterValue, Filters, SortState } from '../types'
+import type { Client, FieldDef, FieldValue, FilterValue, Filters, SortState, ValuesRecord } from '../types'
 import { compareText, normalize } from '../text'
 import { isEmpty } from '../data/rows'
 
@@ -102,7 +102,7 @@ export function applySearchAndFilters(
 }
 
 /** Opciones de un campo de selección: las definidas en `_campos` o, si no hay, las que aparecen en los datos. */
-export function optionsFor(field: FieldDef, clients: Client[]): string[] {
+export function optionsFor(field: FieldDef, clients: ValuesRecord[]): string[] {
   if (field.options.length) return field.options
   const seen = new Map<string, string>()
   for (const c of clients) {

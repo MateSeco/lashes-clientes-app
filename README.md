@@ -4,15 +4,16 @@ App web instalable (PWA) para llevar el registro de clientas. Está pensada para
 
 - **Los datos viven en una Google Sheet** en el Drive de la administradora. No hay servidor ni base de datos propia.
 - **Cada persona entra con su cuenta de Google.** Los permisos de Drive deciden quién puede escribir:
-  - **Admin**: dueña de la hoja o con permiso de Editor. Ve, crea, edita y elimina fichas.
+  - **Admin**: dueña de la hoja o con permiso de Editor. Ve, crea, edita y desactiva fichas, y carga los servicios de cada una (los servicios sí se pueden eliminar).
   - **Lectora**: la hoja se le comparte como Lector. Solo ve y busca.
+- **Cada clienta tiene su ficha y sus servicios.** La ficha guarda los datos generales (nombre, celular, Instagram, fecha de nacimiento, datos importantes). Los servicios realizados (Lifting, Laminado, Henna, Alisado, Micropigmentación) se cargan desde la ficha, y una clienta puede tener muchos. Ver la sección 8.
 - **Los campos son configurables desde la propia hoja**, en la pestaña `_campos`. La lista, la ficha, el formulario, el buscador y los filtros se arman solos a partir de esa definición.
 
 ---
 
 ## 1. Probar el demo (sin configurar nada)
 
-Sin credenciales de Google la app arranca en **modo demo**: 200 clientas de prueba y algunos campos de ejemplo (teléfono, servicio, última visita, sellos, alergias, activa, notas) para ver cómo funcionan los distintos tipos de campo y de filtro. Desde la barra del demo se puede cambiar entre la vista **Admin** y la vista **Lector**.
+Sin credenciales de Google la app arranca en **modo demo**: 200 clientas de prueba, con los mismos campos que va a tener la hoja real y entre 0 y 4 servicios cada una (algunas figuran como inactivas). Desde la barra del demo se puede cambiar entre la vista **Admin** y la vista **Lector**.
 
 ```bash
 npm install
@@ -92,8 +93,8 @@ Si las variables están vacías se publica el modo demo. Sirve para mostrar la a
 ## 4. Primer uso (admin)
 1. La administradora abre la app y entra con su cuenta.
 2. Aparece **Preparar la hoja → Configurar hoja**. Al tocarlo:
-   - se crean las pestañas `Clientes`, `_campos` y `_usuarios`;
-   - `_campos` queda con **Nombre, Apellido, Email**;
+   - se crean las pestañas `Clientes`, una por cada tipo de servicio (`Lifting`, `Laminado`, `Henna`, `Alisado`, `Micropigmentacion`), `_campos` y `_usuarios`;
+   - `_campos` queda con los campos de la clienta (**Nombre, Celular, Instagram, Fecha de nacimiento, Datos importantes**) y los propios de cada servicio;
    - su cuenta queda registrada como **admin** en `_usuarios`.
 3. La primera vez que quiera editar, Google le pide un permiso extra de edición. Las lectoras nunca lo ven.
 
@@ -117,10 +118,11 @@ La app queda con el ícono del arco, se abre a pantalla completa y se actualiza 
 ---
 
 ## 7. Agregar o cambiar campos (`_campos`)
-Cada fila de `_campos` es un campo. Después de editarla, tocar **Actualizar** en la app: si hay columnas nuevas, la app las agrega sola al final de `Clientes`. También se puede usar el menú → **Sincronizar hoja**.
+Cada fila de `_campos` es un campo. Después de editarla, tocar **Actualizar** en la app: si hay columnas nuevas, la app las agrega sola al final de `Clientes` y de las pestañas de servicios, y las filas cargadas a mano reciben su `id`. También se puede usar el menú → **Sincronizar hoja**. Hasta que la columna exista, la app no deja guardar (avisa y sincroniza) para no descartar datos en silencio.
 
 | columna | qué es | ejemplo |
 |---|---|---|
+| `entidad` | a qué pertenece el campo: `cliente` (o vacío) para la ficha, o el tipo de servicio: `lifting`, `laminado`, `henna`, `alisado`, `micropigmentacion` | `henna` |
 | `clave` | nombre interno, sin espacios. Si se deja vacío, se genera desde la etiqueta | `ultima_visita` |
 | `etiqueta` | lo que se ve en pantalla | Última visita |
 | `tipo` | ver la tabla de tipos | `fecha` |
@@ -130,6 +132,9 @@ Cada fila de `_campos` es un campo. Después de editarla, tocar **Actualizar** e
 | `buscable` | el buscador lo tiene en cuenta | no |
 | `opciones` | para los tipos de selección, separadas por comas. Si se deja vacío, se usan los valores ya cargados | Clásicas, Volumen, Lifting |
 | `orden` | posición en la ficha y el formulario | 4 |
+| `min` | solo para `numero`: valor mínimo permitido | 0 |
+| `max` | solo para `numero`: valor máximo permitido | 10 |
+| `entero` | solo para `numero`: sí = no admite decimales | sí |
 
 | tipo | se edita con | filtro |
 |---|---|---|
@@ -142,15 +147,55 @@ Cada fila de `_campos` es un campo. Después de editarla, tocar **Actualizar** e
 | `booleano` | Sí / No | Todas / Sí / No |
 
 Notas:
-- Los dos primeros campos de tipo `texto` marcados `en_lista` forman el nombre que se ve en la lista (hoy, Nombre + Apellido).
-- La app ubica las columnas de `Clientes` **por el encabezado**, no por la posición. Se pueden reordenar o agregar columnas propias, y la app no las toca.
+- Los dos primeros campos de tipo `texto` marcados `en_lista` forman el nombre que se ve en la lista. Hoy es solo **Nombre**: Instagram es de texto pero no está en la lista. Si se agrega, por ejemplo, un campo `Apellido` con `en_lista: sí`, pasa a mostrarse "Nombre Apellido".
+- En los servicios, `en_lista`, `filtrable` y `buscable` no se usan: los servicios se ven siempre dentro de la ficha de su clienta.
+- En `entidad` se puede escribir `cliente`, `clienta`, `clientes` o `clientas` para la ficha. Una fila con una `entidad` que no existe (por ejemplo, un error de tipeo) se ignora.
+- **Los campos de un tipo de servicio se reemplazan en bloque:** mientras `_campos` no tenga ninguna fila de un tipo, la app usa los campos que vienen por defecto. En cuanto agregás una sola fila de ese tipo, solo valen las que estén escritas ahí. Para sumar un campo sin perder los demás, tienen que estar todos en `_campos` (la primera configuración ya los copia). Esto no borra datos: lo que dejás de listar sigue en su columna de la hoja, solo que la app deja de mostrarlo.
+- Los datos que antes se pensaron como "texto y número" (moldes, colores, agujas, productos, Instagram…) son simplemente `texto`: aceptan letras y números.
+- La app ubica las columnas de `Clientes` **por el encabezado**, no por la posición. Se pueden reordenar o agregar columnas propias, y la app no las toca: al guardar una ficha o un servicio solo escribe las columnas que administra, así que fórmulas y formatos de tus columnas quedan intactos. Si una celda tiene algo que la app no entiende (por ejemplo, `20 min` en un campo numérico), se ve vacía en el formulario pero no se borra al guardar otro dato.
 - Se pueden cargar filas a mano en `Clientes`. La próxima vez que la admin abre la app, se les asigna un `id`.
 - **No borrar ni renombrar** la columna `id`.
 - Para cambiar "clienta/clientas" por "cliente/clientes", editar `src/config.ts` (`brand`).
 
 ---
 
-## 8. ¿Se puede pasar todo a otra cuenta de Google?
+## 8. Servicios y baja de clientas
+
+### Cómo se organizan los datos
+Una clienta puede tener **muchos** servicios. En la hoja eso se resuelve con **una pestaña por tipo de servicio**; cada fila es un servicio realizado y su columna `cliente_id` apunta al `id` de la clienta en `Clientes`.
+
+Todos los servicios comparten los mismos campos base y cada tipo agrega los suyos:
+
+| campo | todos los servicios | |
+|---|---|---|
+| `id` | identificador incremental por tipo | `LIF-0001`, `LIF-0002`… |
+| `cliente_id` | a qué clienta pertenece | |
+| `fecha` | obligatoria; al crear arranca en hoy | |
+| `resultado` | número **entero de 0 a 10**; opcional | |
+| `creado`, `actualizado` | las completa la app | |
+
+| pestaña | prefijo del id | campos propios |
+|---|---|---|
+| `Lifting` | `LIF` | Molde paso 1, Tiempo paso 1 (min), Molde paso 2, Tiempo paso 2 (min) |
+| `Laminado` | `LAM` | Tiempo paso 1 (min), Tiempo paso 2 (min) |
+| `Henna` | `HEN` | Color, Tiempo (min) |
+| `Alisado` | `ALI` | Producto, Tiempo de acción (min), Temperatura plancha (°C) |
+| `Micropigmentacion` | `MIC` | Aguja, Color |
+
+- **Esto es herencia solo en el código.** `fecha` y `resultado` se definen una vez (`src/data/entities.ts`) y se suman a cada tipo; la hoja queda plana, sin fórmulas ni búsquedas entre pestañas. Por eso `fecha` y `resultado` no se pueden cambiar desde `_campos`; los campos propios de cada tipo sí (con la columna `entidad`).
+- **Ids:** al crear un servicio, la app toma el mayor número que hay en la pestaña y suma uno. Si se elimina el último servicio de un tipo, su número se vuelve a usar. Si dos tablets guardan un servicio del mismo tipo en el mismo instante, podrían repetir el id; con una o dos personas es muy improbable. Si pasara, se corrige a mano en la columna `id`.
+- **Filas cargadas a mano:** en una pestaña de servicio hay que completar `cliente_id` (copiando el `id` de la clienta). Si falta el `id`, la app lo asigna al sincronizar, siguiendo la numeración del tipo.
+- **Servicios:** se pueden ver (todas), crear y editar (admin) y eliminar (admin). Eliminar borra la fila; si fue un error se recupera desde el historial de versiones.
+
+### Baja de clientas (baja lógica)
+Una ficha **nunca se borra** desde la app. El botón **Desactivar** de la ficha pone `activo = FALSE` en la columna `activo` de `Clientes`:
+- la clienta deja de aparecer en la lista y en el buscador, pero **conserva todos sus servicios**;
+- cuando hay inactivas aparece **Ver inactivas (N)** sobre la lista; las muestra marcadas, y **Reactivar** la devuelve a la lista;
+- una celda `activo` vacía cuenta como activa, así que las filas cargadas a mano entran activas. Para dar de baja a mano, escribí `no` o `FALSE`; un texto que la app no reconoce (por ejemplo, `baja`) también se toma como activa.
+
+---
+
+## 9. ¿Se puede pasar todo a otra cuenta de Google?
 Sí. Son **tres piezas independientes**, y cada una se puede quedar donde está o cambiar de dueño:
 
 | pieza | qué guarda | dónde conviene |
@@ -185,35 +230,36 @@ El ID de cliente no cambia, así que no hay que tocar la app.
 
 ---
 
-## 9. Seguridad y respaldo
+## 10. Seguridad y respaldo
 - Nadie puede leer la hoja sin que la dueña se la haya compartido, y nadie puede escribir sin permiso de Editor. Eso lo controla Google, no la app.
 - La sesión dura una hora. Después, la app pide volver a entrar con un toque.
 - No se guardan datos de clientas en la tablet: se leen de la hoja cada vez.
 - Todo lo que la app escribe se guarda como texto tal cual, sin fórmulas.
-- Respaldo: **Archivo → Historial de versiones** en Google Sheets permite volver atrás cualquier cambio, incluidas las fichas eliminadas.
+- Respaldo: **Archivo → Historial de versiones** en Google Sheets permite volver atrás cualquier cambio, incluidos los servicios eliminados.
 
-## 10. Código y pruebas
+## 11. Código y pruebas
 ```
 src/config.ts            IDs de Google, nombres de pestañas, textos de la marca
 src/auth/google.ts       login con Google (popup / redirección en iPad instalado)
 src/data/sheetsClient.ts llamadas a la Google Sheets API
 src/data/sheetsRepo.ts   leer / crear / editar / eliminar / sincronizar la hoja
 src/data/demoRepo.ts     datos de prueba del modo demo
-src/data/schema.ts       lectura de _campos y esquema por defecto
-src/data/rows.ts         conversión fila de Sheets ↔ ficha
+src/data/schema.ts       lectura de _campos (por entidad) y esquema por defecto de la ficha
+src/data/entities.ts     tipos de servicio, campos base y propios, ids incrementales
+src/data/rows.ts         conversión fila de Sheets ↔ ficha / servicio
 src/search/filter.ts     buscador, filtros por tipo y orden
 src/ui/theme.css         paleta y tipografía de la marca (editar acá los colores)
 src/ui/…                 pantallas y componentes
 public/brand/            logo e íconos de las historias destacadas
 ```
 
-Tests unitarios (buscador, filtros, esquema, filas):
+Tests unitarios (buscador, filtros, esquema, servicios, ids, filas):
 
 ```bash
 npm test
 ```
 
-Prueba de punta a punta contra una API de Google Sheets simulada (requiere Playwright con Chromium). Recorre configurar la hoja, alta, edición, campo nuevo, columnas reordenadas, fila cargada a mano, baja, vista de lectora, escritura rechazada, falta de acceso y login. Son tres pasos:
+Prueba de punta a punta contra una API de Google Sheets simulada (requiere Playwright con Chromium). Recorre configurar la hoja, alta de la clienta, edición, alta/edición/baja de servicios con ids incrementales, campo nuevo, columnas reordenadas, filas cargadas a mano (clienta y servicio), baja lógica y reactivación, vista de lectora, escritura rechazada, falta de acceso y login. Son tres pasos:
 
 1. Compilar con credenciales falsas:
 
@@ -232,6 +278,8 @@ Prueba de punta a punta contra una API de Google Sheets simulada (requiere Playw
    ```bash
    node scripts/e2e-sheets.cjs
    ```
+
+   Si Playwright no tiene su propio Chromium instalado, se puede usar un Chrome existente con `CHROME_PATH="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" node scripts/e2e-sheets.cjs`. Las capturas quedan en `e2e-shots/`.
 
 ## Paleta
 Tomada del logo, la página de reservas y las historias destacadas de Instagram:

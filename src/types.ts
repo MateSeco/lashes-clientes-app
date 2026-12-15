@@ -23,6 +23,12 @@ export interface FieldDef {
   searchable: boolean
   options: string[]
   order: number
+  /** Ocupa toda la fila en el formulario (solo lo usan campos definidos en el código). */
+  wide?: boolean
+  /** Solo para `numero`: límites y si admite únicamente enteros. */
+  min?: number
+  max?: number
+  integer?: boolean
 }
 
 /**
@@ -34,9 +40,27 @@ export type FieldValue = string | number | boolean | string[] | null
 
 export type ClientValues = Record<string, FieldValue>
 
-export interface Client {
+/** Lo mínimo que comparten fichas y servicios: un id y sus valores. */
+export interface ValuesRecord {
   id: string
   values: ClientValues
+}
+
+export interface Client extends ValuesRecord {
+  createdAt: string
+  updatedAt: string
+  /** Baja lógica: una clienta inactiva no se borra, solo deja de aparecer en la lista. */
+  active: boolean
+}
+
+/** Tipos de servicio. Cada uno vive en su propia pestaña de la hoja. */
+export const SERVICE_KEYS = ['lifting', 'laminado', 'henna', 'alisado', 'micropigmentacion'] as const
+export type ServiceKey = (typeof SERVICE_KEYS)[number]
+
+/** Un servicio realizado a una clienta. El id es incremental por tipo (LIF-0001, LAM-0001…). */
+export interface Service extends ValuesRecord {
+  type: ServiceKey
+  clientId: string
   createdAt: string
   updatedAt: string
 }

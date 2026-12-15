@@ -50,7 +50,7 @@ export function ClientList({ clients, titleFields, extraFields, groupKey, select
                 <li key={c.id}>
                   <button
                     data-id={c.id}
-                    className={`client-row ${c.id === selectedId ? 'is-selected' : ''}`}
+                    className={`client-row ${c.id === selectedId ? 'is-selected' : ''} ${c.active ? '' : 'client-row--inactive'}`}
                     aria-current={c.id === selectedId ? 'true' : undefined}
                     onClick={() => onSelect(c.id)}
                   >
@@ -60,6 +60,7 @@ export function ClientList({ clients, titleFields, extraFields, groupKey, select
                       {sub && <span className="client-row__sub">{sub}</span>}
                     </span>
                     <span className="client-row__chips">
+                      {!c.active && <span className="chip chip--static chip--sm">Inactiva</span>}
                       {chipFields.map((f) => {
                         const v = c.values[f.key]
                         if (isEmpty(v)) return null

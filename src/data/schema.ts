@@ -1,12 +1,33 @@
 import { FIELD_TYPES, type FieldDef, type FieldType } from '../types'
 import { normalize, parseBool, slugify } from '../text'
 
-/** Columnas internas de la pestaña Clientes que no son campos editables. */
-export const META_KEYS = { id: 'id', created: 'creado', updated: 'actualizado' } as const
+/**
+ * Columnas internas de las pestañas que no son campos editables:
+ * `activo` solo existe en Clientes (baja lógica) y `cliente_id` solo en las pestañas de servicios.
+ */
+export const META_KEYS = {
+  id: 'id',
+  created: 'creado',
+  updated: 'actualizado',
+  active: 'activo',
+  clientId: 'cliente_id',
+} as const
 const RESERVED = new Set<string>(Object.values(META_KEYS))
+
+/**
+ * Campos que TODOS los servicios comparten (la "clase base"). Se definen en el código
+ * (ver entities.ts), así que no se pueden redefinir desde `_campos`.
+ */
+export const SERVICE_BASE_KEYS = ['fecha', 'resultado'] as const
+const RESERVED_SERVICE = new Set<string>([...RESERVED, ...SERVICE_BASE_KEYS])
+
+/** Valor de la columna `entidad` de `_campos` para los campos de la ficha de la clienta. */
+export const CLIENT_ENTITY = 'cliente'
+const CLIENT_ENTITY_ALIASES = new Set(['clienta', 'clientes', 'clientas'])
 
 /** Encabezados de la pestaña `_campos`, en orden. */
 export const SCHEMA_HEADERS = [
+  'entidad',
   'clave',
   'etiqueta',
   'tipo',
@@ -16,13 +37,18 @@ export const SCHEMA_HEADERS = [
   'buscable',
   'opciones',
   'orden',
+  'min',
+  'max',
+  'entero',
 ] as const
 
-/** Esquema inicial acordado: Nombre, Apellido, Email. */
+/** Esquema inicial de la ficha de la clienta. */
 export const DEFAULT_SCHEMA: FieldDef[] = [
   field('nombre', 'Nombre', 'texto', { required: true, inList: true, searchable: true, order: 1 }),
-  field('apellido', 'Apellido', 'texto', { required: true, inList: true, searchable: true, order: 2 }),
-  field('email', 'Email', 'email', { inList: true, searchable: true, order: 3 }),
+  field('celular', 'Celular', 'telefono', { inList: true, searchable: true, order: 2 }),
+  field('instagram', 'Instagram', 'texto', { searchable: true, order: 3 }),
+  field('fecha_de_nacimiento', 'Fecha de nacimiento', 'fecha', { filterable: true, order: 4 }),
+  field('datos_importantes', 'Datos importantes', 'texto_largo', { searchable: true, order: 5 }),
 ]
 
 export function field(
@@ -86,13 +112,26 @@ export function parseOptions(raw: unknown): string[] {
     .filter(Boolean)
 }
 
+/** Número opcional de una celda: vacío o ilegible → undefined. */
+function optionalNumber(raw: unknown): number | undefined {
+  if (raw === null || raw === undefined || String(raw).trim() === '') return undefined
+  const n = typeof raw === 'number' ? raw : Number(String(raw).trim().replace(',', '.'))
+  return Number.isFinite(n) ? n : undefined
+}
+
 /**
- * Convierte las filas de `_campos` (incluido el encabezado) en definiciones de campo.
+ * Convierte las filas de `_campos` (incluido el encabezado) en las definiciones de campo de UNA entidad:
+ * `cliente` (o `entidad` vacía) o el tipo de un servicio (`lifting`, `henna`…).
  * Tolera encabezados en cualquier orden, mayúsculas/tildes y filas incompletas.
- * Si no hay filas válidas devuelve el esquema por defecto.
+ * Si la entidad no tiene filas válidas devuelve `fallback`.
  */
-export function parseSchema(rows: unknown[][] | undefined): FieldDef[] {
-  if (!rows || rows.length < 2) return DEFAULT_SCHEMA
+export function parseSchema(
+  rows: unknown[][] | undefined,
+  entity: string = CLIENT_ENTITY,
+  fallback: FieldDef[] = DEFAULT_SCHEMA,
+): FieldDef[] {
+  if (!rows || rows.length < 2) return fallback
+  const reserved = entity === CLIENT_ENTITY ? RESERVED : RESERVED_SERVICE
   const header = rows[0].map((h) => slugify(String(h ?? '')))
   const col = (name: string) => header.indexOf(name)
   const get = (row: unknown[], name: string) => {
@@ -103,13 +142,16 @@ export function parseSchema(rows: unknown[][] | undefined): FieldDef[] {
   const seen = new Set<string>()
   const fields: FieldDef[] = []
   rows.slice(1).forEach((row, i) => {
+    let rowEntity = slugify(String(get(row, 'entidad') ?? '')) || CLIENT_ENTITY
+    if (CLIENT_ENTITY_ALIASES.has(rowEntity)) rowEntity = CLIENT_ENTITY
+    if (rowEntity !== entity) return
     const label = String(get(row, 'etiqueta') ?? '').trim()
     const key = slugify(String(get(row, 'clave') ?? '')) || slugify(label)
-    if (!key || RESERVED.has(key) || seen.has(key)) return
+    if (!key || reserved.has(key) || seen.has(key)) return
     seen.add(key)
     const order = Number(get(row, 'orden'))
     const type = parseFieldType(get(row, 'tipo'))
-    fields.push({
+    const def: FieldDef = {
       key,
       label: label || key,
       type,
@@ -119,9 +161,17 @@ export function parseSchema(rows: unknown[][] | undefined): FieldDef[] {
       searchable: parseBool(get(row, 'buscable')) ?? isTextual(type),
       options: parseOptions(get(row, 'opciones')),
       order: Number.isFinite(order) && String(get(row, 'orden') ?? '') !== '' ? order : 1000 + i,
-    })
+    }
+    if (type === 'numero') {
+      const min = optionalNumber(get(row, 'min'))
+      const max = optionalNumber(get(row, 'max'))
+      if (min !== undefined) def.min = min
+      if (max !== undefined) def.max = max
+      if (parseBool(get(row, 'entero'))) def.integer = true
+    }
+    fields.push(def)
   })
-  if (fields.length === 0) return DEFAULT_SCHEMA
+  if (fields.length === 0) return fallback
   return fields.sort((a, b) => a.order - b.order)
 }
 
@@ -129,33 +179,50 @@ export function isTextual(type: FieldType): boolean {
   return ['texto', 'texto_largo', 'email', 'telefono', 'seleccion', 'multiseleccion'].includes(type)
 }
 
-/** Filas para escribir en `_campos` (encabezado + un campo por fila). */
-export function schemaToRows(fields: FieldDef[]): (string | number)[][] {
+/** Los campos de una entidad (`cliente` o un tipo de servicio) tal como se escriben en `_campos`. */
+export interface SchemaGroup {
+  entity: string
+  fields: FieldDef[]
+}
+
+/** Filas para escribir en `_campos` (encabezado + un campo por fila, de todas las entidades). */
+export function schemaToRows(groups: SchemaGroup[]): (string | number)[][] {
   const yn = (b: boolean) => (b ? 'sí' : 'no')
   return [
     [...SCHEMA_HEADERS],
-    ...fields.map((f) => [
-      f.key,
-      f.label,
-      f.type,
-      yn(f.required),
-      yn(f.inList),
-      yn(f.filterable),
-      yn(f.searchable),
-      f.options.join(', '),
-      f.order,
-    ]),
+    ...groups.flatMap((g) =>
+      g.fields.map((f) => [
+        g.entity,
+        f.key,
+        f.label,
+        f.type,
+        yn(f.required),
+        yn(f.inList),
+        yn(f.filterable),
+        yn(f.searchable),
+        f.options.join(', '),
+        f.order,
+        f.min ?? '',
+        f.max ?? '',
+        f.integer ? 'sí' : '',
+      ]),
+    ),
   ]
 }
 
 /** Encabezados esperados en la pestaña Clientes para un esquema dado. */
 export function clientHeaders(fields: FieldDef[]): string[] {
-  return [META_KEYS.id, ...fields.map((f) => f.key), META_KEYS.created, META_KEYS.updated]
+  return [META_KEYS.id, ...fields.map((f) => f.key), META_KEYS.active, META_KEYS.created, META_KEYS.updated]
+}
+
+/** Encabezados esperados en la pestaña de un tipo de servicio (`fields` incluye los campos base). */
+export function serviceHeaders(fields: FieldDef[]): string[] {
+  return [META_KEYS.id, META_KEYS.clientId, ...fields.map((f) => f.key), META_KEYS.created, META_KEYS.updated]
 }
 
 /**
  * Campos que forman el "nombre visible" de una ficha: los dos primeros campos de texto
- * marcados `en_lista` (con el esquema inicial: Nombre + Apellido).
+ * marcados `en_lista` (con el esquema inicial: solo Nombre).
  */
 export function titleFields(fields: FieldDef[]): FieldDef[] {
   const listed = fields.filter((f) => f.inList)

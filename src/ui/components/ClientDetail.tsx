@@ -1,4 +1,5 @@
-import { ChevronLeft, Mail, Pencil, Phone, Trash2 } from 'lucide-react'
+import type { ReactNode } from 'react'
+import { ChevronLeft, Mail, Pencil, Phone, UserCheck, UserX } from 'lucide-react'
 import type { Client, FieldDef } from '../../types'
 import { isEmpty } from '../../data/rows'
 import { displayName, formatDateTime } from '../../format'
@@ -13,10 +14,25 @@ interface Props {
   showBack: boolean
   onBack: () => void
   onEdit: () => void
-  onDelete: () => void
+  /** Baja lógica: la ficha se conserva, con todo su historial de servicios. */
+  onDeactivate: () => void
+  onReactivate: () => void
+  /** Se muestra debajo de los datos (los servicios de la clienta). */
+  children?: ReactNode
 }
 
-export function ClientDetail({ client, fields, titleFields, canEdit, showBack, onBack, onEdit, onDelete }: Props) {
+export function ClientDetail({
+  client,
+  fields,
+  titleFields,
+  canEdit,
+  showBack,
+  onBack,
+  onEdit,
+  onDeactivate,
+  onReactivate,
+  children,
+}: Props) {
   const name = displayName(client, titleFields)
   const email = fields.find((f) => f.type === 'email' && !isEmpty(client.values[f.key]))
   const phone = fields.find((f) => f.type === 'telefono' && !isEmpty(client.values[f.key]))
@@ -33,7 +49,10 @@ export function ClientDetail({ client, fields, titleFields, canEdit, showBack, o
         )}
         <Avatar name={name} size={72} />
         <div className="detail__title">
-          <h2>{name}</h2>
+          <h2>
+            {name}
+            {!client.active && <span className="pill pill--no detail__inactive">Inactiva</span>}
+          </h2>
           {email && <p className="muted">{String(client.values[email.key])}</p>}
         </div>
       </header>
@@ -54,9 +73,15 @@ export function ClientDetail({ client, fields, titleFields, canEdit, showBack, o
             <button className="btn btn--primary" onClick={onEdit}>
               <Pencil size={20} aria-hidden="true" /> Editar
             </button>
-            <button className="btn btn--danger-ghost" onClick={onDelete}>
-              <Trash2 size={20} aria-hidden="true" /> Eliminar
-            </button>
+            {client.active ? (
+              <button className="btn btn--danger-ghost" onClick={onDeactivate}>
+                <UserX size={20} aria-hidden="true" /> Desactivar
+              </button>
+            ) : (
+              <button className="btn btn--soft" onClick={onReactivate}>
+                <UserCheck size={20} aria-hidden="true" /> Reactivar
+              </button>
+            )}
           </>
         )}
       </div>
@@ -79,6 +104,8 @@ export function ClientDetail({ client, fields, titleFields, canEdit, showBack, o
           </div>
         ))}
       </dl>
+
+      {children}
 
       {(client.createdAt || client.updatedAt) && (
         <p className="detail__meta">

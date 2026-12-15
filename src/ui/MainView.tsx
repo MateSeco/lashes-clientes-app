@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { ArrowDownAZ, ArrowUpZA, Plus } from 'lucide-react'
-import type { Client, ClientValues, Filters, SortState } from '../types'
+import type { Client, ClientValues, Filters, Service, ServiceKey, SortState } from '../types'
 import type { LoadResult } from '../data/repo'
 import { titleFields as getTitleFields } from '../data/schema'
 import { applySearchAndFilters, buildSearchIndex, isFilterActive, sortClients } from '../search/filter'
@@ -13,7 +13,8 @@ import { ActiveFilters } from './components/ActiveFilters'
 import { FilterPanel } from './components/FilterPanel'
 import { ClientList } from './components/ClientList'
 import { ClientDetail } from './components/ClientDetail'
-import { ClientForm } from './components/ClientForm'
+import { RecordForm } from './components/RecordForm'
+import { ClientServices } from './components/ClientServices'
 import { ConfirmDialog } from './components/ConfirmDialog'
 
 export interface MainViewProps {
@@ -26,7 +27,11 @@ export interface MainViewProps {
   ensureWrite: () => Promise<boolean>
   onCreate: (v: ClientValues) => Promise<Client | null>
   onUpdate: (id: string, v: ClientValues) => Promise<Client | null>
-  onRemove: (id: string) => Promise<boolean>
+  /** Baja y alta lógicas de la clienta (nunca se borra la fila). */
+  onSetActive: (id: string, active: boolean) => Promise<boolean>
+  onCreateService: (type: ServiceKey, clientId: string, v: ClientValues) => Promise<Service | null>
+  onUpdateService: (type: ServiceKey, id: string, v: ClientValues) => Promise<Service | null>
+  onRemoveService: (type: ServiceKey, id: string) => Promise<boolean>
   onRefresh: () => void
   onSync?: () => void
   onSignOut?: () => void
@@ -36,7 +41,7 @@ const B = config.brand
 const SORTABLE = new Set(['texto', 'email', 'telefono', 'numero', 'fecha', 'seleccion', 'booleano'])
 
 export function MainView(p: MainViewProps) {
-  const { fields, clients, role } = p.data
+  const { fields, clients, role, services, serviceSchemas } = p.data
   const isAdmin = role === 'admin'
   const split = useMediaQuery(SPLIT_QUERY)
 
@@ -54,19 +59,24 @@ export function MainView(p: MainViewProps) {
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [filtersOpen, setFiltersOpen] = useState(false)
   const [form, setForm] = useState<{ client: Client | null } | null>(null)
-  const [toDelete, setToDelete] = useState<Client | null>(null)
-  const [deleting, setDeleting] = useState(false)
+  const [toDeactivate, setToDeactivate] = useState<Client | null>(null)
+  const [deactivating, setDeactivating] = useState(false)
+  const [showInactive, setShowInactive] = useState(false)
+
+  // Las inactivas no se borran: solo se ocultan de la lista, salvo que se pida verlas.
+  const inactiveCount = useMemo(() => clients.filter((c) => !c.active).length, [clients])
+  const pool = useMemo(() => (showInactive ? clients : clients.filter((c) => c.active)), [clients, showInactive])
 
   // Si el esquema cambia y el campo de orden ya no existe, volver al de por defecto.
   useEffect(() => {
     if (!fields.some((f) => f.key === sort.key)) setSort({ key: defaultSortKey, dir: 'asc' })
   }, [fields, sort.key, defaultSortKey])
 
-  const index = useMemo(() => buildSearchIndex(clients, fields), [clients, fields])
+  const index = useMemo(() => buildSearchIndex(pool, fields), [pool, fields])
   const visible = useMemo(() => {
-    const found = applySearchAndFilters(clients, fields, query, filters, index)
+    const found = applySearchAndFilters(pool, fields, query, filters, index)
     return sortClients(found, sort, title.map((f) => f.key).reverse())
-  }, [clients, fields, query, filters, index, sort, title])
+  }, [pool, fields, query, filters, index, sort, title])
 
   const sortField = fields.find((f) => f.key === sort.key)
   const groupKey = sortField && sortField.type === 'texto' && sort.dir === 'asc' ? sort.key : null
@@ -96,15 +106,16 @@ export function MainView(p: MainViewProps) {
     return !!saved
   }
 
-  async function confirmDelete() {
-    if (!toDelete) return
-    setDeleting(true)
-    const ok = await p.onRemove(toDelete.id)
-    setDeleting(false)
-    if (ok) {
-      setToDelete(null)
-      setSelectedId(null)
-    }
+  async function confirmDeactivate() {
+    if (!toDeactivate) return
+    setDeactivating(true)
+    const ok = await p.onSetActive(toDeactivate.id, false)
+    setDeactivating(false)
+    if (ok) setToDeactivate(null) // la ficha queda abierta, ahora marcada como inactiva
+  }
+
+  async function reactivate(c: Client) {
+    if (await p.ensureWrite()) await p.onSetActive(c.id, true)
   }
 
   const detail = selected ? (
@@ -116,8 +127,22 @@ export function MainView(p: MainViewProps) {
       showBack={!split}
       onBack={() => setSelectedId(null)}
       onEdit={() => openForm(selected)}
-      onDelete={async () => (await p.ensureWrite()) && setToDelete(selected)}
-    />
+      onDeactivate={async () => (await p.ensureWrite()) && setToDeactivate(selected)}
+      onReactivate={() => reactivate(selected)}
+    >
+      <ClientServices
+        key={selected.id}
+        clientId={selected.id}
+        services={services.filter((s) => s.clientId === selected.id)}
+        allServices={services}
+        schemas={serviceSchemas}
+        canEdit={isAdmin}
+        ensureWrite={p.ensureWrite}
+        onCreate={p.onCreateService}
+        onUpdate={p.onUpdateService}
+        onRemove={p.onRemoveService}
+      />
+    </ClientDetail>
   ) : (
     <div className="empty">
       <img src={brandImg('corazon')} alt="" width={96} height={96} className="empty__img" />
@@ -153,9 +178,12 @@ export function MainView(p: MainViewProps) {
             <ActiveFilters fields={fields} filters={filters} onChange={setFilters} />
             <div className="list-tools">
               <span className="list-tools__count">
-                {visible.length === clients.length
-                  ? `${clients.length} ${B.entityPlural}`
-                  : `${visible.length} de ${clients.length}`}
+                {visible.length === pool.length ? `${pool.length} ${B.entityPlural}` : `${visible.length} de ${pool.length}`}
+                {inactiveCount > 0 && (
+                  <button className="link-btn" aria-pressed={showInactive} onClick={() => setShowInactive((v) => !v)}>
+                    {showInactive ? 'Ocultar inactivas' : `Ver inactivas (${inactiveCount})`}
+                  </button>
+                )}
               </span>
               <label className="sort">
                 <span>Ordenar por</span>
@@ -186,7 +214,7 @@ export function MainView(p: MainViewProps) {
               selectedId={selectedId}
               onSelect={setSelectedId}
             />
-          ) : clients.length ? (
+          ) : pool.length ? (
             <div className="empty">
               <img src={brandImg('ojo')} alt="" width={88} height={88} className="empty__img" />
               <p>No encontramos {B.entityPlural} con esa búsqueda.</p>
@@ -198,6 +226,14 @@ export function MainView(p: MainViewProps) {
                 }}
               >
                 Limpiar búsqueda y filtros
+              </button>
+            </div>
+          ) : clients.length ? (
+            <div className="empty">
+              <img src={brandImg('ojo')} alt="" width={88} height={88} className="empty__img" />
+              <p>No hay {B.entityPlural} activas.</p>
+              <button className="btn btn--soft" onClick={() => setShowInactive(true)}>
+                Ver inactivas ({inactiveCount})
               </button>
             </div>
           ) : (
@@ -232,7 +268,7 @@ export function MainView(p: MainViewProps) {
       {filtersOpen && (
         <FilterPanel
           fields={fields}
-          clients={clients}
+          clients={pool}
           filters={filters}
           resultCount={visible.length}
           entityPlural={B.entityPlural}
@@ -242,26 +278,27 @@ export function MainView(p: MainViewProps) {
       )}
 
       {form && (
-        <ClientForm
+        <RecordForm
+          title={form.client ? `Editar ${B.entitySingular}` : `Nueva ${B.entitySingular}`}
           fields={fields}
-          clients={clients}
+          records={clients}
           initial={form.client}
-          entitySingular={B.entitySingular}
+          duplicateNoun={B.entitySingular}
           onCancel={() => setForm(null)}
           onSave={save}
         />
       )}
 
-      {toDelete && (
+      {toDeactivate && (
         <ConfirmDialog
-          title={`¿Eliminar a ${displayName(toDelete, title)}?`}
-          confirmLabel="Eliminar"
-          danger
-          busy={deleting}
-          onConfirm={confirmDelete}
-          onCancel={() => setToDelete(null)}
+          title={`¿Desactivar a ${displayName(toDeactivate, title)}?`}
+          confirmLabel="Desactivar"
+          busy={deactivating}
+          onConfirm={confirmDeactivate}
+          onCancel={() => setToDeactivate(null)}
         >
-          Se borra la fila de la hoja. Si fue un error, se puede recuperar desde el historial de versiones de Google Sheets.
+          La ficha no se borra: deja de aparecer en la lista y conserva todos sus servicios. Se puede volver a verla con
+          «Ver inactivas» y reactivarla cuando haga falta.
         </ConfirmDialog>
       )}
     </div>

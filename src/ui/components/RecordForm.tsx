@@ -1,16 +1,22 @@
 import { useMemo, useState } from 'react'
 import { X } from 'lucide-react'
-import type { Client, ClientValues, FieldDef, FieldValue } from '../../types'
+import type { ClientValues, FieldDef, FieldValue, ValuesRecord } from '../../types'
 import { emptyValue, parseNumber } from '../../data/rows'
 import { findDuplicates, validate } from '../../data/validate'
 import { optionsFor } from '../../search/filter'
 import { FieldInput } from './FieldInput'
 
 interface Props {
+  title: string
   fields: FieldDef[]
-  clients: Client[]
-  initial: Client | null
-  entitySingular: string
+  /** Registros del mismo tipo: sirven para sugerir opciones y para avisar emails repetidos. */
+  records: ValuesRecord[]
+  /** null = alta. */
+  initial: ValuesRecord | null
+  /** Valores con los que arranca un alta (por ejemplo, la fecha de hoy). */
+  defaults?: ClientValues
+  /** Cómo llamar al registro en el aviso de email repetido ("clienta"). Sin esto no se controlan repetidos. */
+  duplicateNoun?: string
   onCancel: () => void
   onSave: (values: ClientValues) => Promise<boolean>
 }
@@ -27,19 +33,21 @@ function toValues(draft: ClientValues, fields: FieldDef[]): ClientValues {
   return out
 }
 
-export function ClientForm({ fields, clients, initial, entitySingular, onCancel, onSave }: Props) {
+/** Formulario de alta/edición para cualquier lista de campos: la ficha de una clienta o un servicio. */
+export function RecordForm({ title, fields, records, initial, defaults = {}, duplicateNoun, onCancel, onSave }: Props) {
   const [draft, setDraft] = useState<ClientValues>(() => {
     const d: ClientValues = {}
-    for (const f of fields) d[f.key] = initial ? (initial.values[f.key] ?? emptyValue(f.type)) : emptyValue(f.type)
+    for (const f of fields)
+      d[f.key] = initial ? (initial.values[f.key] ?? emptyValue(f.type)) : (defaults[f.key] ?? emptyValue(f.type))
     return d
   })
   const [errors, setErrors] = useState<Record<string, string>>({})
   const [saving, setSaving] = useState(false)
   const [dupAck, setDupAck] = useState(false)
-  const options = useMemo(() => Object.fromEntries(fields.map((f) => [f.key, optionsFor(f, clients)])), [fields, clients])
+  const options = useMemo(() => Object.fromEntries(fields.map((f) => [f.key, optionsFor(f, records)])), [fields, records])
 
   const values = toValues(draft, fields)
-  const dups = findDuplicates(values, fields, clients, initial?.id)
+  const dups = duplicateNoun ? findDuplicates(values, fields, records, initial?.id) : []
 
   async function submit(e: React.FormEvent) {
     e.preventDefault()
@@ -59,8 +67,6 @@ export function ClientForm({ fields, clients, initial, entitySingular, onCancel,
     if (!ok) setDupAck(false)
   }
 
-  const title = initial ? `Editar ${entitySingular}` : `Nueva ${entitySingular}`
-
   return (
     <div className="overlay overlay--center">
       <form className="sheet" role="dialog" aria-modal="true" aria-label={title} onSubmit={submit} noValidate>
@@ -77,7 +83,7 @@ export function ClientForm({ fields, clients, initial, entitySingular, onCancel,
               field={f}
               value={draft[f.key]}
               options={options[f.key]}
-              error={errors[f.key] ?? (dups.includes(f.key) ? `Ya hay otra ${entitySingular} con este email.` : undefined)}
+              error={errors[f.key] ?? (dups.includes(f.key) ? `Ya hay otra ${duplicateNoun} con este email.` : undefined)}
               onChange={(v) => {
                 setDraft((d) => ({ ...d, [f.key]: v }))
                 if (errors[f.key]) setErrors(({ [f.key]: _, ...rest }) => rest)

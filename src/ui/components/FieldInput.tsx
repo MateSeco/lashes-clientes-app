@@ -17,7 +17,7 @@ export function FieldInput({ field, value, options, error, onChange }: Props) {
       {field.required && <span className="field__req"> *</span>}
     </label>
   )
-  const wide = field.type === 'texto_largo' || field.type === 'multiseleccion'
+  const wide = field.wide || field.type === 'texto_largo' || field.type === 'multiseleccion'
   const str = value === null || value === undefined ? '' : String(value)
 
   let control
@@ -116,7 +116,8 @@ export function FieldInput({ field, value, options, error, onChange }: Props) {
     }
     default: {
       const type = { email: 'email', telefono: 'tel', fecha: 'date', numero: 'text' }[field.type as string] ?? 'text'
-      const inputMode = field.type === 'numero' ? 'decimal' : field.type === 'telefono' ? 'tel' : undefined
+      const inputMode =
+        field.type === 'numero' ? (field.integer ? 'numeric' : 'decimal') : field.type === 'telefono' ? 'tel' : undefined
       control = (
         <input
           id={id}

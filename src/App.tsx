@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { config, isDemo } from './config'
-import type { Client, ClientValues, Role } from './types'
+import type { Client, ClientValues, Role, Service, ServiceKey } from './types'
 import type { DataRepo, LoadResult } from './data/repo'
 import { hasPending } from './data/repo'
 import { DemoRepo } from './data/demoRepo'
@@ -38,6 +38,8 @@ export function App() {
   const [busy, setBusy] = useState(false)
   const lastLoad = useRef(0)
   const hasData = useRef(false)
+  /** Evita dos sincronizaciones a la vez (por ejemplo, una recarga manual justo cuando la app vuelve a primer plano). */
+  const syncing = useRef(false)
 
   const email = isDemo ? 'demo@ejemplo.com' : (session?.email ?? '')
   const canWriteNow = () => isDemo || hasWriteScope()
@@ -50,9 +52,14 @@ export function App() {
       try {
         let result = await repo.load()
         // La admin con permiso de escritura sincroniza sola columnas nuevas o filas sin id.
-        if (!result.needsSetup && result.role === 'admin' && hasPending(result.pending) && canWriteNow()) {
-          await repo.sync()
-          result = await repo.load()
+        if (!result.needsSetup && result.role === 'admin' && hasPending(result.pending) && canWriteNow() && !syncing.current) {
+          syncing.current = true
+          try {
+            await repo.sync()
+            result = await repo.load()
+          } finally {
+            syncing.current = false
+          }
           toast('La hoja se sincronizó.', 'success')
         }
         setData(result)
@@ -189,11 +196,47 @@ export function App() {
     }
   }
 
-  async function remove(id: string): Promise<boolean> {
+  async function setActive(id: string, active: boolean): Promise<boolean> {
     try {
-      await repo.remove(id)
-      setData((d) => d && { ...d, clients: d.clients.filter((x) => x.id !== id) })
-      toast('Ficha eliminada.', 'success')
+      const c = await repo.setActive(id, active)
+      setData((d) => d && { ...d, clients: d.clients.map((x) => (x.id === id ? c : x)) })
+      toast(active ? 'Ficha reactivada.' : 'Ficha desactivada.', 'success')
+      return true
+    } catch (e) {
+      actionError(e)
+      return false
+    }
+  }
+
+  async function createService(type: ServiceKey, clientId: string, values: ClientValues): Promise<Service | null> {
+    try {
+      const s = await repo.createService(type, clientId, values)
+      setData((d) => d && { ...d, services: [...d.services, s] })
+      toast('Servicio guardado.', 'success')
+      return s
+    } catch (e) {
+      actionError(e)
+      return null
+    }
+  }
+
+  async function updateService(type: ServiceKey, id: string, values: ClientValues): Promise<Service | null> {
+    try {
+      const s = await repo.updateService(type, id, values)
+      setData((d) => d && { ...d, services: d.services.map((x) => (x.type === type && x.id === id ? s : x)) })
+      toast('Cambios guardados.', 'success')
+      return s
+    } catch (e) {
+      actionError(e)
+      return null
+    }
+  }
+
+  async function removeService(type: ServiceKey, id: string): Promise<boolean> {
+    try {
+      await repo.removeService(type, id)
+      setData((d) => d && { ...d, services: d.services.filter((x) => !(x.type === type && x.id === id)) })
+      toast('Servicio eliminado.', 'success')
       return true
     } catch (e) {
       actionError(e)
@@ -202,7 +245,8 @@ export function App() {
   }
 
   async function sync() {
-    if (!(await ensureWrite())) return
+    if (syncing.current || !(await ensureWrite())) return
+    syncing.current = true
     setBusy(true)
     try {
       await repo.sync()
@@ -211,6 +255,7 @@ export function App() {
     } catch (e) {
       actionError(e)
     } finally {
+      syncing.current = false
       setBusy(false)
     }
   }
@@ -225,7 +270,7 @@ export function App() {
     banner = (
       <div className="banner banner--demo">
         <span>
-          <b>Modo demo</b> · datos de prueba con campos de ejemplo; los cambios no se guardan.
+          <b>Modo demo</b> · datos de prueba; los cambios no se guardan.
         </span>
         <span className="banner__group">
           Ver como:
@@ -289,8 +334,9 @@ export function App() {
         <MessageScreen title="Preparar la hoja">
           <p>La hoja de datos todavía no está configurada para la app.</p>
           <p>
-            Si sos la administradora, tocá <b>Configurar hoja</b>: se crean las pestañas <i>Clientes</i>, <i>_campos</i> y{' '}
-            <i>_usuarios</i>, y tu cuenta ({email}) queda como admin.
+            Si sos la administradora, tocá <b>Configurar hoja</b>: se crean las pestañas <i>Clientes</i>, una por cada tipo
+            de servicio (<i>Lifting</i>, <i>Laminado</i>, <i>Henna</i>, <i>Alisado</i>, <i>Micropigmentacion</i>),{' '}
+            <i>_campos</i> y <i>_usuarios</i>, y tu cuenta ({email}) queda como admin.
           </p>
           <div className="row-actions">
             <button className="btn btn--primary" onClick={sync} disabled={busy}>
@@ -328,7 +374,10 @@ export function App() {
           ensureWrite={ensureWrite}
           onCreate={create}
           onUpdate={update}
-          onRemove={remove}
+          onSetActive={setActive}
+          onCreateService={createService}
+          onUpdateService={updateService}
+          onRemoveService={removeService}
           onRefresh={() => load(true)}
           onSync={sync}
           onSignOut={isDemo ? undefined : doSignOut}

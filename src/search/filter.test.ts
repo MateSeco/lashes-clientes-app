@@ -28,6 +28,7 @@ const c = (id: string, v: Partial<Client['values']>): Client => ({
   values: { nombre: '', apellido: '', email: '', servicio: '', alergias: [], visita: '', sellos: null, activa: null, notas: '', ...v },
   createdAt: '',
   updatedAt: '',
+  active: true,
 })
 
 const clients = [

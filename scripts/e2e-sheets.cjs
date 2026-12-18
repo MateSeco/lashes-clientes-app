@@ -38,6 +38,7 @@ function makeFake() {
     denyAll: false,
     readOnlyToken: false,
     writes: [], // rangos escritos con values:batchUpdate (para comprobar qué columnas se tocan)
+    beforeAppend: null, // se ejecuta una sola vez justo antes del próximo append: simula a otra tablet que guarda en el mismo instante
     handle(method, url, body) {
       if (this.denyAll) return [403, { error: { message: 'The caller does not have permission' } }]
       const u = new URL(url)
@@ -61,6 +62,7 @@ function makeFake() {
       }
       if (method === 'POST' && path.endsWith(':append')) {
         const p = parse(path.slice(8, -7)); const s = byTitle(p.title)
+        if (this.beforeAppend) { const hook = this.beforeAppend; this.beforeAppend = null; hook() }
         const rows = trim(s.rows); let last = rows.length; while (last > 0 && rows[last - 1].length === 0) last--
         write(p.title, last, 0, body.values); return [200, {}]
       }
@@ -205,7 +207,7 @@ const TABS = ['Lifting', 'Laminado', 'Henna', 'Alisado', 'Micropigmentacion']
   await page.waitForSelector('.service-row >> text=LIF-0001')
   await newService('Lifting', async () => { await page.fill('#f-molde_paso_1', 'S'); await page.fill('#f-resultado', '6') })
   await page.waitForSelector('.service-row >> text=LIF-0002')
-  await newService('Henna', async () => {
+  await newService('Perfilado', async () => {
     await page.fill('#f-color', 'Marrón')
     await page.fill('#f-tiempo', '15')
     await page.fill('#f-resultado', '10')
@@ -246,6 +248,31 @@ const TABS = ['Lifting', 'Laminado', 'Henna', 'Alisado', 'Micropigmentacion']
   assert.strictEqual(lif.length, 2)
   assert.strictEqual(lif[1][0], 'LIF-0001')
   console.log('✓ edición y baja de un servicio')
+
+  // 5b. Otra tablet guarda un servicio del mismo tipo en el mismo instante: el id se repetiría.
+  // La app lo detecta, deshace su fila, avisa y deja el formulario abierto para reintentar. (Se usa Alisado: nada más lo toca.)
+  const alisado = fake.book.sheets.find((s) => s.title === 'Alisado')
+  await page.click('.services button:has-text("Nuevo servicio")')
+  await page.click('.dialog .chip >> text=Alisado')
+  await page.waitForSelector('.sheet >> text=Nuevo servicio · Alisado')
+  await page.fill('#f-producto', 'Keratina')
+  fake.beforeAppend = () => alisado.rows.push(['ALI-0001', 'otra-clienta', '2026-01-01', 'Otro', 5, 100, 8, '2026-01-01T00:00:00.000Z', ''])
+  let raced = await toastCount(page)
+  await page.click('.sheet button[type=submit]')
+  await waitToast(page, 'al mismo tiempo', raced)
+  assert.deepStrictEqual(sheet(fake, 'Alisado').map((r) => r[0]), ['id', 'ALI-0001'], 'queda solo la fila de la otra tablet')
+  assert.ok(!sheet(fake, 'Alisado').flat().includes('Keratina'), 'la fila de esta tablet se deshizo')
+  assert.ok(await page.locator('.sheet >> text=Nuevo servicio · Alisado').count(), 'el formulario sigue abierto con lo cargado')
+  assert.strictEqual(await page.inputValue('#f-producto'), 'Keratina')
+  alisado.rows.splice(1) // la otra tablet ya no está: el reintento recibe el id libre
+  raced = await toastCount(page)
+  await page.click('.sheet button[type=submit]')
+  await waitToast(page, 'Servicio guardado.', raced)
+  assert.deepStrictEqual(sheet(fake, 'Alisado').map((r) => [r[0], r[3]]), [['id', 'producto'], ['ALI-0001', 'Keratina']], 'el reintento guarda con el id libre')
+  alisado.rows.splice(1) // se limpia para no alterar los pasos siguientes
+  await page.click('[aria-label="Actualizar datos"]')
+  await page.waitForSelector('.service-row >> text=ALI-0001', { state: 'detached' })
+  console.log('✓ id repetido por guardado simultáneo: se detecta, se deshace, se avisa y se puede reintentar')
 
   // 6. La admin agrega un campo, reordena columnas y carga filas a mano (una clienta y un servicio sin id)
   const campos = fake.book.sheets.find((s) => s.title === '_campos').rows
@@ -307,10 +334,10 @@ const TABS = ['Lifting', 'Laminado', 'Henna', 'Alisado', 'Micropigmentacion']
   // 7c. Filtros por servicios realizados y último servicio, y orden por último servicio
   const lastSection = '.drawer section:has(h3:text-is("Último servicio"))'
   await page.click('.btn--filter')
-  await page.click('.drawer .chip >> text=Henna')
+  await page.click('.drawer .chip >> text=Perfilado')
   await page.screenshot({ path: out + 'e2e-8-filtros.png' })
   await page.click('.drawer [aria-label="Cerrar filtros"]')
-  await page.waitForSelector('.active-filters >> text=Servicios: Henna')
+  await page.waitForSelector('.active-filters >> text=Servicios: Perfilado')
   assert.strictEqual(await page.locator('.client-row').count(), 1, 'solo quien se hizo una henna')
   assert.ok(await page.locator('.client-row >> text=Lucía').count())
   await page.click('.btn--filter')

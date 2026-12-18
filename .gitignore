@@ -5,3 +5,4 @@ dev-dist
 *.log
 e2e-shots
 dist-e2e
+BACKLOG.md

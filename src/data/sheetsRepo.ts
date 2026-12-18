@@ -228,7 +228,45 @@ export class SheetsRepo implements DataRepo {
     const id = nextServiceId(t.prefix, rows.slice(1).map((r) => r[idCol]))
     const service: Service = { id, type, clientId, values, createdAt: now, updatedAt: now }
     await this.api.append(a1(t.tab, 'A1'), [serviceToRow(header, service, this.schemas[type])])
+    await this.rejectIfIdRepeated(type, service)
     return service
+  }
+
+  /**
+   * Google Sheets no permite "guardar solo si el id no existe", así que el id se comprueba después de escribir. Si otra
+   * persona guardó el mismo id en el mismo instante, la fila que quedó primero en la hoja lo conserva y la otra se
+   * deshace y avisa: nunca quedan dos servicios con el mismo id (a lo sumo, uno hay que volver a cargarlo).
+   */
+  private async rejectIfIdRepeated(type: ServiceKey, service: Service): Promise<void> {
+    const t = SERVICE_TYPES[type]
+    // Si no se puede comprobar (por ejemplo, se cortó internet justo ahora), el servicio ya quedó guardado: no se lo desmiente.
+    if ((await this.losingRow(type, service).catch(() => null)) === null) return
+    const sheet = await this.sheetInfo(t.tab)
+    // Se vuelve a leer justo antes de borrar: el índice tiene que ser el de ahora, no el de hace un momento.
+    const i = await this.losingRow(type, service)
+    if (i === null) return
+    await this.api.batchUpdate([
+      { deleteDimension: { range: { sheetId: sheet.sheetId, dimension: 'ROWS', startIndex: i, endIndex: i + 1 } } },
+    ])
+    throw new AppError(
+      'conflict',
+      'Otra persona guardó un servicio al mismo tiempo y el número de este se repitió. No se guardó: probá de nuevo.',
+    )
+  }
+
+  /**
+   * Índice (0-based dentro de la pestaña) de la fila recién guardada si su id quedó repetido y es la que debe deshacerse;
+   * null si el id es único o si la fila ganó (la primera con ese id). La fila propia se reconoce por clienta y fecha de creación.
+   */
+  private async losingRow(type: ServiceKey, service: Service): Promise<number | null> {
+    const { header, rows } = await this.readTab(SERVICE_TYPES[type].tab, [META_KEYS.id, META_KEYS.clientId, META_KEYS.created])
+    const index = headerIndex(header)
+    const cell = (r: Row, key: string) => String(r[index.get(key)!] ?? '').trim()
+    const same = rows.flatMap((r, i) => (i > 0 && cell(r, META_KEYS.id) === service.id ? [i] : []))
+    const own = same.find(
+      (i) => cell(rows[i], META_KEYS.created) === service.createdAt && cell(rows[i], META_KEYS.clientId) === service.clientId,
+    )
+    return own !== undefined && own !== same[0] ? own : null
   }
 
   async updateService(type: ServiceKey, id: string, values: ClientValues): Promise<Service> {

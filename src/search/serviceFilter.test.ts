@@ -114,7 +114,7 @@ describe('chips', () => {
   })
   it('describe cada parte', () => {
     expect(describeServiceFilterPart(filter({ status: 'inactive' }), 'status', fmt)).toBe('Estado: Inactivas')
-    expect(describeServiceFilterPart(filter({ types: ['laminado', 'henna'] }), 'types', fmt)).toBe('Servicios: Laminado, Henna')
+    expect(describeServiceFilterPart(filter({ types: ['laminado', 'henna'] }), 'types', fmt)).toBe('Servicios: Laminado, Perfilado')
     expect(describeServiceFilterPart(filter({ from: '2026-05-01' }), 'last', fmt)).toBe('Último servicio: desde 01/05/2026')
     expect(describeServiceFilterPart(filter({ types: ['henna'], to: '2026-05-01' }), 'last', fmt)).toBe(
       'Último servicio (de esos): hasta 01/05/2026',

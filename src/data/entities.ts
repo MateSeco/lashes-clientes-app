@@ -68,7 +68,8 @@ export const SERVICE_TYPES: Record<ServiceKey, ServiceType> = {
   },
   henna: {
     key: 'henna',
-    label: 'Henna',
+    // Se muestra como "Perfilado"; la clave, la pestaña (`Henna`) y el prefijo (`HEN`) no cambian para no romper la hoja ya cargada.
+    label: 'Perfilado',
     tab: 'Henna',
     prefix: 'HEN',
     defaults: [field('color', 'Color', 'texto', { order: 1 }), minutes('tiempo', 'Tiempo', 2)],

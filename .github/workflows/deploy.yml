@@ -45,8 +45,42 @@ jobs:
         with:
           path: dist
 
+  # Prueba de punta a punta contra una API de Google Sheets simulada (no toca la hoja real ni necesita variables).
+  # Corre en paralelo con `build`, y `deploy` espera a que las dos terminen: si falla, no se publica.
+  e2e:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Instalar Chromium de Playwright
+        run: npx playwright install --with-deps chromium
+      - name: Compilar con credenciales falsas
+        run: npx vite build --outDir dist-e2e
+        env:
+          VITE_GOOGLE_CLIENT_ID: test
+          VITE_SPREADSHEET_ID: TEST123
+      - name: Servir la compilación y correr la prueba
+        run: |
+          npx vite preview --outDir dist-e2e --port 4174 --strictPort &
+          for i in $(seq 1 30); do
+            curl -sf http://localhost:4174/ > /dev/null && break
+            sleep 1
+          done
+          node scripts/e2e-sheets.cjs
+      - name: Guardar las capturas si falló
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-shots
+          path: e2e-shots
+          if-no-files-found: ignore
+
   deploy:
-    needs: build
+    needs: [build, e2e]
     runs-on: ubuntu-latest
     environment:
       name: github-pages

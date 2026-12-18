@@ -6,7 +6,7 @@ App web instalable (PWA) para llevar el registro de clientas. Está pensada para
 - **Cada persona entra con su cuenta de Google.** Los permisos de Drive deciden quién puede escribir:
   - **Admin**: dueña de la hoja o con permiso de Editor. Ve, crea, edita y desactiva fichas, y carga los servicios de cada una (los servicios sí se pueden eliminar).
   - **Lectora**: la hoja se le comparte como Lector. Solo ve y busca.
-- **Cada clienta tiene su ficha y sus servicios.** La ficha guarda los datos generales (nombre, celular, Instagram, fecha de nacimiento, datos importantes). Los servicios realizados (Lifting, Laminado, Henna, Alisado, Micropigmentación) se cargan desde la ficha, y una clienta puede tener muchos. Ver la sección 8.
+- **Cada clienta tiene su ficha y sus servicios.** La ficha guarda los datos generales (nombre, celular, Instagram, fecha de nacimiento, datos importantes). Los servicios realizados (Lifting, Laminado, Perfilado, Alisado, Micropigmentación) se cargan desde la ficha, y una clienta puede tener muchos. Ver la sección 8.
 - **Los campos son configurables desde la propia hoja**, en la pestaña `_campos`. La lista, la ficha, el formulario, el buscador y los filtros se arman solos a partir de esa definición.
 
 ---
@@ -192,8 +192,10 @@ Todos los servicios comparten los mismos campos base y cada tipo agrega los suyo
 | `Alisado` | `ALI` | Producto, Tiempo de acción (min), Temperatura plancha (°C) |
 | `Micropigmentacion` | `MIC` | Aguja, Color |
 
+> En pantalla, el servicio de la pestaña `Henna` se llama **Perfilado**. La pestaña (`Henna`), el prefijo (`HEN`) y la entidad de `_campos` (`henna`) conservan el nombre original para no romper la hoja ya cargada.
+
 - **Esto es herencia solo en el código.** `fecha` y `resultado` se definen una vez (`src/data/entities.ts`) y se suman a cada tipo; la hoja queda plana, sin fórmulas ni búsquedas entre pestañas. Por eso `fecha` y `resultado` no se pueden cambiar desde `_campos`; los campos propios de cada tipo sí (con la columna `entidad`).
-- **Ids:** al crear un servicio, la app toma el mayor número que hay en la pestaña y suma uno. Si se elimina el último servicio de un tipo, su número se vuelve a usar. Si dos tablets guardan un servicio del mismo tipo en el mismo instante, podrían repetir el id; con una o dos personas es muy improbable. Si pasara, se corrige a mano en la columna `id`.
+- **Ids:** al crear un servicio, la app toma el mayor número que hay en la pestaña y suma uno. Si se elimina el último servicio de un tipo, su número se vuelve a usar. Si dos tablets guardan un servicio del mismo tipo en el mismo instante, podrían elegir el mismo id (con una o dos personas es muy improbable). Google Sheets no permite impedirlo de antemano, así que la app lo comprueba justo después de guardar: la fila que quedó segunda en la hoja se deshace y se muestra un aviso, y hay que volver a guardar (el formulario queda abierto con lo cargado). Así nunca quedan dos servicios con el mismo id. Solo si esa comprobación no puede completarse (por ejemplo, se cortó internet justo en ese momento), el servicio queda guardado y el id podría repetirse; en ese caso se corrige a mano en la columna `id`.
 - **Filas cargadas a mano:** en una pestaña de servicio hay que completar `cliente_id` (copiando el `id` de la clienta). Si falta el `id`, la app lo asigna al sincronizar, siguiendo la numeración del tipo.
 - **Servicios:** se pueden ver (todas), crear y editar (admin) y eliminar (admin). Eliminar borra la fila; si fue un error se recupera desde el historial de versiones.
 
@@ -204,11 +206,11 @@ Una ficha **nunca se borra** desde la app. El botón **Desactivar** de la ficha 
 - una celda `activo` vacía cuenta como activa, así que las filas cargadas a mano entran activas. Para dar de baja a mano, escribí `no` o `FALSE`; un texto que la app no reconoce (por ejemplo, `baja`) también se toma como activa.
 
 ### Buscar, filtrar y ordenar
-- **El buscador** mira todos los campos marcados `buscable` en `_campos` (por defecto: Nombre, Celular, Instagram y Datos importantes). Cada palabra tiene que aparecer, en cualquier campo y orden, sin importar tildes ni mayúsculas. No busca dentro de los servicios.
+- **El buscador** mira todos los campos marcados `buscable` en `_campos` (por defecto: Nombre, Celular, Instagram y Datos importantes). Cada palabra tiene que aparecer, en cualquier campo y orden, sin importar tildes ni mayúsculas.
 - **Filtros fijos** (arriba en el panel **Filtros**; no dependen de `_campos`):
   - **Estado:** Activas (por defecto), Inactivas o Todas, con la cantidad de cada una.
   - **Servicios realizados:** elegís uno o varios tipos y aparecen las clientas que se hicieron **alguno** de ellos.
-  - **Último servicio:** rango de fechas del servicio más reciente. Si además hay tipos elegidos, se toma el último servicio **entre esos tipos**: si su último servicio fue un Lifting pero filtrás por Laminado o Henna, cuenta su último Laminado o Henna. Las clientas sin servicios no aparecen cuando se usa este filtro.
+  - **Último servicio:** rango de fechas del servicio más reciente. Si además hay tipos elegidos, se toma el último servicio **entre esos tipos**: si su último servicio fue un Lifting pero filtrás por Laminado o Perfilado, cuenta su último Laminado o Perfilado. Las clientas sin servicios no aparecen cuando se usa este filtro.
 - Después vienen los filtros de los campos de la ficha marcados `filtrable`.
 - **Ordenar por → Último servicio** deja arriba a quienes vinieron más recientemente (con la flecha, a quienes hace más que no vienen); las que no tienen servicios quedan al final. Mientras se ordena o filtra por esa fecha, cada fila muestra "Último servicio: …".
 
@@ -285,7 +287,7 @@ Tests unitarios (buscador, filtros, esquema, servicios, ids, filas, roles):
 npm test
 ```
 
-Prueba de punta a punta contra una API de Google Sheets simulada (requiere Playwright con Chromium). Recorre configurar la hoja, alta de la clienta, edición, alta/edición/baja de servicios con ids incrementales, campo nuevo, columnas reordenadas, filas cargadas a mano (clienta y servicio), baja lógica y reactivación, filtros por servicios y último servicio, gestión de usuarios, vista de lectora, escritura rechazada, falta de acceso y login. Son tres pasos:
+Prueba de punta a punta contra una API de Google Sheets simulada. Playwright ya está en las dependencias de desarrollo (`npm install`); solo falta su Chromium (`npx playwright install chromium`) o usar el Chrome del sistema (ver más abajo). **También corre sola en GitHub Actions en cada `push` a `main`, antes de publicar: si falla, no se publica** (las capturas del fallo quedan como artefacto de esa ejecución). Recorre configurar la hoja, alta de la clienta, edición, alta/edición/baja de servicios con ids incrementales, ids repetidos por guardado simultáneo, campo nuevo, columnas reordenadas, filas cargadas a mano (clienta y servicio), baja lógica y reactivación, filtros por servicios y último servicio, gestión de usuarios, vista de lectora, escritura rechazada, falta de acceso y login. Son tres pasos:
 
 1. Compilar con credenciales falsas:
 
